@@ -20,21 +20,42 @@ export async function fetchClasses() {
  * Where a class is right now. Everyone works this out from the same start
  * time, so all students are at the same place and the break needs no button.
  * name: soon | waiting | play | break | ended
+ *
+ * pace is for a class with allow_speed on: the student was at `pos` seconds of the
+ * video at time `at`, and has played it at `rate` since then.
  */
-export function phase(c, at = now()) {
+export function phase(c, at = now(), pace = null) {
   if (c.ended_at) return { name: "ended" };
   const elapsed = (at - Date.parse(c.starts_at)) / 1000;
   if (elapsed < 0) return { name: "soon", left: -elapsed };
   if (!(c.has_video ?? c.video_id)) return { name: elapsed < WAIT_FOR_TEACHER ? "waiting" : "ended" };
   const breakAt = c.break_at_seconds, breakLength = c.break_length_seconds;
-  if (breakLength && elapsed >= breakAt) {
-    if (elapsed < breakAt + breakLength) return { name: "break", left: breakAt + breakLength - elapsed };
-    const pos = elapsed - breakLength;
-    return pos < c.duration_seconds ? { name: "play", pos, afterBreak: true } : { name: "ended" };
+  const from = (c.allow_speed && pace) || { pos: 0, at: Date.parse(c.starts_at), rate: 1 };
+  let pos = from.pos + (at - from.at) / 1000 * from.rate;
+  if (breakLength && from.pos < breakAt && pos >= breakAt) {
+    const sinceBreak = (pos - breakAt) / from.rate;
+    if (sinceBreak < breakLength) return { name: "break", left: breakLength - sinceBreak };
+    pos = breakAt + (sinceBreak - breakLength) * from.rate;
   }
-  return elapsed < c.duration_seconds ? { name: "play", pos: elapsed } : { name: "ended" };
+  return pos < c.duration_seconds
+    ? { name: "play", pos, rate: from.rate, afterBreak: Boolean(breakLength) && pos >= breakAt }
+    : { name: "ended" };
 }
-export const isOn = (c) => ["waiting", "play", "break"].includes(phase(c).name);
+
+// The speed this student picked, remembered on this device so a reload keeps their place.
+let pace = null;
+try { pace = JSON.parse(localStorage.getItem("live_pace")); } catch {}
+const paceOf = (c) => (pace?.id === c.id && pace.starts_at === c.starts_at ? pace : null);
+export function setSpeed(c, rate) {
+  const p = myPhase(c);
+  if (p.name !== "play") return;
+  pace = { id: c.id, starts_at: c.starts_at, pos: p.pos, at: now(), rate };
+  try { localStorage.setItem("live_pace", JSON.stringify(pace)); } catch {}
+}
+
+/** Where this student is in a class, which can differ from the class if they picked a speed. */
+export const myPhase = (c) => phase(c, now(), paceOf(c));
+export const isOn = (c) => ["waiting", "play", "break"].includes(myPhase(c).name);
 export const endsAt = (c) => Date.parse(c.starts_at) + (c.duration_seconds + c.break_length_seconds) * 1000;
 
 export const timeText = (ms) => new Date(ms).toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit", hour12: true });

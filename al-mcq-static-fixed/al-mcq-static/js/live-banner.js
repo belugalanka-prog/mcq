@@ -1,5 +1,5 @@
 // Dashboard card for the class that is on now, or the next one today or tomorrow.
-import { fetchClasses, phase, isOn, now, timeText, dayText } from "./live.js";
+import { fetchClasses, phase, isOn, now, timeText, dayText } from "./live.js?v=2";
 import { esc, titleCase } from "./format.js";
 
 export async function mountLiveBanner(el) {
