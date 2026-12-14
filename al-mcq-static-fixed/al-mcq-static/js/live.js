@@ -18,7 +18,7 @@ export async function fetchClasses() {
 
 /**
  * Where a class is right now. Everyone works this out from the same start
- * time, so all students are at the same place and the break needs no button.
+ * time, so all students are at the same place and the breaks need no button.
  * name: soon | waiting | play | break | ended
  *
  * pace is for a class with allow_speed on: the student was at `pos` seconds of the
@@ -29,17 +29,18 @@ export function phase(c, at = now(), pace = null) {
   const elapsed = (at - Date.parse(c.starts_at)) / 1000;
   if (elapsed < 0) return { name: "soon", left: -elapsed };
   if (!(c.has_video ?? c.video_id)) return { name: elapsed < WAIT_FOR_TEACHER ? "waiting" : "ended" };
-  const breakAt = c.break_at_seconds, breakLength = c.break_length_seconds;
+  const breaks = c.break_times ?? [], breakLength = c.break_length_seconds;
   const from = (c.allow_speed && pace) || { pos: 0, at: Date.parse(c.starts_at), rate: 1 };
   let pos = from.pos + (at - from.at) / 1000 * from.rate;
-  if (breakLength && from.pos < breakAt && pos >= breakAt) {
+  for (const [i, breakAt] of breaks.entries()) {
+    if (from.pos >= breakAt || pos < breakAt) continue;
     const sinceBreak = (pos - breakAt) / from.rate;
-    if (sinceBreak < breakLength) return { name: "break", left: breakLength - sinceBreak };
+    if (sinceBreak < breakLength) return { name: "break", left: breakLength - sinceBreak, number: i + 1 };
     pos = breakAt + (sinceBreak - breakLength) * from.rate;
   }
-  return pos < c.duration_seconds
-    ? { name: "play", pos, rate: from.rate, afterBreak: Boolean(breakLength) && pos >= breakAt }
-    : { name: "ended" };
+  if (pos >= c.duration_seconds) return { name: "ended" };
+  const ahead = breaks.filter((b) => b > pos);
+  return { name: "play", pos, rate: from.rate, nextBreak: ahead[0], breaksLeft: ahead.length };
 }
 
 // The speed this student picked, remembered on this device so a reload keeps their place.
@@ -56,7 +57,7 @@ export function setSpeed(c, rate) {
 /** Where this student is in a class, which can differ from the class if they picked a speed. */
 export const myPhase = (c) => phase(c, now(), paceOf(c));
 export const isOn = (c) => ["waiting", "play", "break"].includes(myPhase(c).name);
-export const endsAt = (c) => Date.parse(c.starts_at) + (c.duration_seconds + c.break_length_seconds) * 1000;
+export const endsAt = (c) => Date.parse(c.starts_at) + (c.duration_seconds + c.break_length_seconds * (c.break_times?.length ?? 0)) * 1000;
 
 export const timeText = (ms) => new Date(ms).toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit", hour12: true });
 export function dayText(ms) {
