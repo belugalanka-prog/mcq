@@ -12,5 +12,6 @@ Disallow: /paper.html
 Disallow: /subject.html
 Disallow: /topics.html
 Disallow: /leaderboard.html
+Disallow: /live.html
 
 Sitemap: https://almcq.vercel.app/sitemap.xml

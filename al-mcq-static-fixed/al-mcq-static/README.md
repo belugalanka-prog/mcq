@@ -156,6 +156,24 @@ get terminated, and termination is usually permanent.
 
 ---
 
+## Live classes
+
+Students watch a YouTube lesson together at `live.html`. Staff run it from `/pages/admin/live.html`.
+
+Set up once: Supabase → SQL Editor → run `supabase/migration-live-classes.sql`, then
+`supabase/migration-lock-roles.sql` (stops students from giving themselves the admin role).
+
+- There is no pause or skip. Every page works out its place in the video from the start time, so
+  everyone is at the same moment and late students join where the class is.
+- The break (15 minutes in the middle, by default) starts and ends by itself.
+- A class with a video starts by itself at its start time. A class without one waits until staff
+  add a video and press **Start now**.
+- Students never read the `live_classes` table. `get_live_classes()` gives them the timetable and
+  holds back the video until one minute before the start.
+- `live.html` never loads ads, so nothing covers the video.
+
+---
+
 ## How answers stay secret without a server
 
 - `questions` has no student-facing RLS policy at all.

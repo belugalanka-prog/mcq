@@ -103,6 +103,8 @@
   <div id="topbar"></div>
   <div id="announcements" style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px"></div>
 
+  <div id="live-banner"></div>
+
   <p class="section-label">Overview</p>
   <div class="grid split-a">
     <div class="card card-pad" style="display:flex;flex-direction:column;justify-content:center">
@@ -260,6 +262,8 @@ mountAdSlot(document.getElementById("ad-dashboard"), "DASHBOARD_PROMO");
 const session = await requireUser();
 if (session) {
   const { user, profile } = session;
+  // Also optional: shows the live class that is on now or coming up soon.
+  import("./js/live-banner.js").then((m) => m.mountLiveBanner(document.getElementById("live-banner"))).catch(() => {});
   const firstName = profile?.display_name || profile?.full_name?.split(" ")[0] || "there";
   document.getElementById("hero").innerHTML = `Hi, ${esc(firstName)}!<br>What are you sitting today?`;
 
