@@ -99,7 +99,7 @@ import { requireUser } from "./js/auth.js";
 import { mountRail, mountTopbar, mountFooter } from "./js/shell.js";
 import { supabase } from "./js/supabase.js";
 import { esc, qs, titleCase } from "./js/format.js";
-import { fetchClasses, myPhase, setSpeed, isOn, now, timeText, dayText, countdown, loadYouTube, listen } from "./js/live.js?v=2";
+import { fetchClasses, myPhase, setSpeed, isOn, now, timeText, dayText, countdown, loadYouTube, listen } from "./js/live.js?v=3";
 
 const session = await requireUser();
 if (!session) throw new Error("redirecting");
@@ -248,7 +248,7 @@ function tick() {
   const p = current ? myPhase(current) : { name: "none" };
   const watching = p.name === "play" && joined && !problem && Boolean(current.video_id);
 
-  const key = [current?.id, current?.starts_at, current?.title, p.name, p.afterBreak, p.rate, current?.allow_speed, joined, problem, watching].join("|");
+  const key = [current?.id, current?.starts_at, current?.title, p.name, p.nextBreak, p.rate, current?.allow_speed, joined, problem, watching].join("|");
   if (key !== view) {
     view = key;
     $("screen").classList.toggle("playing", watching);
@@ -257,12 +257,11 @@ function tick() {
     show("foot", watching);
     show("help", false);
     if (watching) {
-      const breakLeft = p.afterBreak ? 0 : current.break_length_seconds;
       $("title").textContent = current.title;
       $("about").textContent = [
         about(current),
-        breakLeft ? `break at ${timeText(now() + (current.break_at_seconds - p.pos) / p.rate * 1000)}` : "",
-        `ends at ${timeText(now() + ((current.duration_seconds - p.pos) / p.rate + breakLeft) * 1000)}`,
+        p.breaksLeft ? `${current.break_times.length > 1 ? "next break" : "break"} at ${timeText(now() + (p.nextBreak - p.pos) / p.rate * 1000)}` : "",
+        `ends at ${timeText(now() + ((current.duration_seconds - p.pos) / p.rate + p.breaksLeft * current.break_length_seconds) * 1000)}`,
       ].filter(Boolean).join(", ");
       show("speed-box", current.allow_speed);
       $("speed").value = String(p.rate);
@@ -282,7 +281,7 @@ function tick() {
     const text = `${p.left < 86400 ? `${current.title}. ` : ""}${about(current)}. ${when(current)}.`;
     notice(title, joined ? `${text} You're in. Keep this page open and the video starts by itself.` : text, joined ? "" : "Join and wait");
   } else if (p.name === "break") {
-    notice(countdown(p.left), `Break time. The class continues at ${timeText(now() + p.left * 1000)}.`, joined ? "" : "Join class");
+    notice(countdown(p.left), `${current.break_times.length > 1 ? `Break ${p.number} of ${current.break_times.length}` : "Break time"}. The class continues at ${timeText(now() + p.left * 1000)}.`, joined ? "" : "Join class");
   } else if (!watching) {
     if (joined) notice("Opening the class…");
     else notice(current.title, `The class is on now. ${about(current)}.`, "Join class");

@@ -165,13 +165,14 @@ Set up once: Supabase → SQL Editor → run `supabase/migration-live-classes.sq
 
 - There is no pause or skip. Every page works out its place in the video from the start time, so
   everyone is at the same moment and late students join where the class is.
-- The break (15 minutes in the middle, by default) starts and ends by itself.
+- Each class has 0 to 4 breaks (two of 15 minutes, spread evenly, by default). They start and end
+  by themselves.
 - A class with a video starts by itself at its start time. A class without one waits until staff
   add a video and press **Start now**.
 - Students never read the `live_classes` table. `get_live_classes()` gives them the timetable and
   holds back the video until one minute before the start.
 - **Let students change speed** is set per class. Each student then has their own place in the video,
-  kept on their device; they still can't pause or skip, and their break comes at the same place.
+  kept on their device; they still can't pause or skip, and their breaks come at the same places.
 - **Students** on a class in the timetable shows who joined, how much of the video each student
   watched, and their papers in that subject since the class.
 - `live.html` never loads ads, so nothing covers the video.

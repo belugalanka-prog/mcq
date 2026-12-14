@@ -263,7 +263,7 @@ const session = await requireUser();
 if (session) {
   const { user, profile } = session;
   // Also optional: shows the live class that is on now or coming up soon.
-  import("./js/live-banner.js?v=2").then((m) => m.mountLiveBanner(document.getElementById("live-banner"))).catch(() => {});
+  import("./js/live-banner.js?v=3").then((m) => m.mountLiveBanner(document.getElementById("live-banner"))).catch(() => {});
   const firstName = profile?.display_name || profile?.full_name?.split(" ")[0] || "there";
   document.getElementById("hero").innerHTML = `Hi, ${esc(firstName)}!<br>What are you sitting today?`;
 
