@@ -14,17 +14,27 @@ create table if not exists live_classes (
   ended_at             timestamptz,            -- set when staff end a class early
   video_id             text check (video_id ~ '^[A-Za-z0-9_-]{11}$'),
   duration_seconds     int not null default 0 check (duration_seconds >= 0),
-  break_at_seconds     int not null default 0 check (break_at_seconds >= 0),
+  break_times          int[] not null default '{}',   -- where each break starts, in seconds of video
   break_length_seconds int not null default 0 check (break_length_seconds >= 0),
   created_by           uuid references profiles(id) on delete set null,
   created_at           timestamptz default now(),
-  constraint live_video_has_length check (video_id is null or duration_seconds > 0),
-  constraint live_break_inside_video check (
-    video_id is null or break_length_seconds = 0
-    or (break_at_seconds > 0 and break_at_seconds < duration_seconds))
+  constraint live_video_has_length check (video_id is null or duration_seconds > 0)
 );
 -- Lets students pick their own video speed in this class. Off means everyone stays together.
 alter table live_classes add column if not exists allow_speed boolean not null default false;
+-- Earlier versions had one break, in break_at_seconds. Move it into the list of breaks.
+alter table live_classes add column if not exists break_times int[] not null default '{}';
+alter table live_classes drop constraint if exists live_break_inside_video;
+do $$ begin
+  if exists (select 1 from information_schema.columns where table_schema = 'public'
+              and table_name = 'live_classes' and column_name = 'break_at_seconds') then
+    execute 'update live_classes set break_times = array[break_at_seconds]
+              where break_times = ''{}'' and break_length_seconds > 0 and break_at_seconds > 0';
+  end if;
+end $$;
+alter table live_classes drop constraint if exists live_breaks_inside_video;
+alter table live_classes add constraint live_breaks_inside_video
+  check (0 < all (break_times) and duration_seconds > all (break_times));
 create index if not exists live_classes_starts_at_idx on live_classes (starts_at);
 
 -- Students get no policy on this table at all, the same way as questions.
@@ -56,12 +66,12 @@ begin
         'has_video', c.video_id is not null,
         'video_id', case when c.ended_at is null
                           and now() >= c.starts_at - interval '1 minute'
-                          and now() <  c.starts_at + make_interval(secs => c.break_length_seconds
+                          and now() <  c.starts_at + make_interval(secs => c.break_length_seconds * cardinality(c.break_times)
                                -- at the slowest speed, 0.75x, the video takes longer to finish
                                + c.duration_seconds / case when c.allow_speed then 0.75 else 1 end)
                          then c.video_id end,
         'duration_seconds', c.duration_seconds,
-        'break_at_seconds', c.break_at_seconds,
+        'break_times', c.break_times,
         'break_length_seconds', c.break_length_seconds,
         'allow_speed', c.allow_speed
       ) order by c.starts_at)
@@ -126,7 +136,7 @@ begin
   select * into c from live_classes where id = p_class;
   if c.id is null or c.video_id is null or now() < c.starts_at
      or now() > 2 * interval '1 minute' + coalesce(c.ended_at, c.starts_at + make_interval(secs =>
-          c.break_length_seconds + c.duration_seconds / case when c.allow_speed then 0.75 else 1 end)) then
+          c.break_length_seconds * cardinality(c.break_times) + c.duration_seconds / case when c.allow_speed then 0.75 else 1 end)) then
     return;
   end if;
 
