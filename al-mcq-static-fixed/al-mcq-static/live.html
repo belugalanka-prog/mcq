@@ -60,7 +60,7 @@
 <div class="wrap">
   <div id="topbar"></div>
   <h1 style="font-size:32px">Live classes</h1>
-  <p class="muted" style="margin-top:8px;font-size:14px">Everyone watches the lesson together. If you join late, you come in where the class is now.</p>
+  <p class="muted" style="margin-top:8px;font-size:14px">Everyone watches the lesson together. If you join late, you come in where the class is now. Your teacher can see how much of each class you watch.</p>
 
   <div class="card live-card no-motion" style="margin-top:24px">
     <div class="live-screen" id="screen">
@@ -79,20 +79,27 @@
       <div class="row" style="gap:12px">
         <button type="button" class="pill pill-soft" id="mute">Mute</button>
         <label>Volume <input type="range" id="volume" min="0" max="100" value="100"></label>
+        <label id="speed-box" class="hidden">Speed <select class="field" id="speed" style="width:auto">
+          <option value="0.75">0.75x</option><option value="1">1x (normal)</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option>
+        </select></label>
         <button type="button" class="pill pill-soft" id="fullscreen">Full screen</button>
       </div>
       <p class="form-msg hidden" id="help" role="status" style="flex-basis:100%"></p>
     </div>
   </div>
 
-  <h2 style="font-size:20px;margin:32px 0 12px">Class timetable</h2>
+  <div class="row" style="justify-content:space-between;margin:32px 0 12px">
+    <h2 style="font-size:20px">Class timetable</h2>
+    <a href="pages/admin/live.html" class="pill pill-soft hidden" id="edit-timetable">Edit timetable</a>
+  </div>
   <div id="timetable" class="no-motion"></div>
 </div>
 <script type="module">
 import { requireUser } from "./js/auth.js";
 import { mountRail, mountTopbar, mountFooter } from "./js/shell.js";
+import { supabase } from "./js/supabase.js";
 import { esc, qs, titleCase } from "./js/format.js";
-import { fetchClasses, phase, isOn, endsAt, now, timeText, dayText, countdown, loadYouTube, listen } from "./js/live.js";
+import { fetchClasses, myPhase, setSpeed, isOn, now, timeText, dayText, countdown, loadYouTube, listen } from "./js/live.js?v=2";
 
 const session = await requireUser();
 if (!session) throw new Error("redirecting");
@@ -102,6 +109,9 @@ mountTopbar({ search: false, tabs: [{href:"live.html",label:"Live classes"},{hre
 
 const $ = (id) => document.getElementById(id);
 const show = (id, on) => $(id).classList.toggle("hidden", !on);
+
+const staff = ["admin", "teacher"].includes(session.profile?.role);
+show("edit-timetable", staff);
 
 let classes = null;   // null until the timetable has loaded
 let wanted = qs("id");
@@ -116,8 +126,8 @@ const when = (c) => `${dayText(Date.parse(c.starts_at))} at ${timeText(Date.pars
 /** The class to show: the one asked for, else the one that is on, else the next one. */
 function choose() {
   const mine = classes.find((c) => c.id === wanted);
-  if (mine && phase(mine).name !== "ended") return mine;
-  return classes.find(isOn) || mine || classes.find((c) => phase(c).name === "soon") || null;
+  if (mine && myPhase(mine).name !== "ended") return mine;
+  return classes.find(isOn) || mine || classes.find((c) => myPhase(c).name === "soon") || null;
 }
 
 function notice(title, text = "", button = "") {
@@ -128,12 +138,12 @@ function notice(title, text = "", button = "") {
 }
 
 function nextText() {
-  const next = classes.find((c) => phase(c).name === "soon");
+  const next = classes.find((c) => myPhase(c).name === "soon");
   return next ? `Next class: ${next.title}, ${when(next).replace(/^T/, "t")}.` : "New classes show up in the timetable below.";
 }
 
 function drawTimetable() {
-  const rows = classes.filter((c) => phase(c).name !== "ended");
+  const rows = classes.filter((c) => myPhase(c).name !== "ended");
   const days = Map.groupBy ? Map.groupBy(rows, (c) => dayText(Date.parse(c.starts_at))) : rows.reduce((m, c) => {
     const d = dayText(Date.parse(c.starts_at));
     return m.set(d, [...(m.get(d) ?? []), c]);
@@ -181,8 +191,25 @@ async function makePlayer() {
 }
 function setVolume() { if (playerReady) player.setVolume(Number($("volume").value)); }
 
+/* Counts the video that really plays while this page is on screen, for the teacher's report. */
+let countingFor = null, unsent = 0, lastPos = null, lastReport = 0;
+function countWatched(pos) {
+  if (countingFor !== current.id) { report(true); countingFor = current.id; unsent = 0; lastPos = null; lastReport = 0; }
+  const played = lastPos === null ? 0 : pos - lastPos;
+  lastPos = pos;
+  if (played > 0 && played < 3 && !document.hidden) unsent += played; // a bigger step is a jump, not watching
+  report();
+}
+async function report(now = false) {
+  if (staff || !countingFor || (now ? !unsent : Date.now() - lastReport < 15000)) return;
+  const id = countingFor, seconds = unsent;
+  lastReport = Date.now(); unsent = 0;
+  const { error } = await supabase.rpc("record_live_watch", { p_class: id, p_seconds: seconds });
+  if (error) { console.error("[saving watch time]", error); if (id === countingFor) unsent += seconds; }
+}
+
 /** Puts the video where the class is, and starts it again if it was paused. */
-function follow(pos) {
+function follow(pos, rate) {
   if (!playerReady || !current.video_id) return;
   const t = Date.now(), key = `${current.id}|${current.starts_at}|${current.video_id}`;
   if (loadedFor !== key) {
@@ -191,11 +218,13 @@ function follow(pos) {
     return;
   }
   const state = player.getPlayerState();
+  if (state !== 1) lastPos = null;
   if (state === 1) {
     tries = 0;
+    countWatched(player.getCurrentTime());
     $("video").classList.add("locked");
     show("help", false);
-    if (player.getPlaybackRate() !== 1) player.setPlaybackRate(1);
+    if (player.getPlaybackRate() !== rate) player.setPlaybackRate(rate);
     if (Math.abs(player.getCurrentTime() - pos) > 3 && t - lastSeek > 6000) { lastSeek = t; player.seekTo(pos, true); }
   } else if (state !== 3 && t - lastTry > 1000 && current.duration_seconds - pos > 2) {
     lastTry = t; tries += 1;
@@ -216,10 +245,10 @@ function tick() {
   const chosen = choose();
   if (chosen?.id !== current?.id) problem = "";
   current = chosen;
-  const p = current ? phase(current) : { name: "none" };
+  const p = current ? myPhase(current) : { name: "none" };
   const watching = p.name === "play" && joined && !problem && Boolean(current.video_id);
 
-  const key = [current?.id, current?.starts_at, current?.title, p.name, p.afterBreak, joined, problem, watching].join("|");
+  const key = [current?.id, current?.starts_at, current?.title, p.name, p.afterBreak, p.rate, current?.allow_speed, joined, problem, watching].join("|");
   if (key !== view) {
     view = key;
     $("screen").classList.toggle("playing", watching);
@@ -228,13 +257,15 @@ function tick() {
     show("foot", watching);
     show("help", false);
     if (watching) {
+      const breakLeft = p.afterBreak ? 0 : current.break_length_seconds;
       $("title").textContent = current.title;
       $("about").textContent = [
         about(current),
-        current.break_length_seconds && !p.afterBreak
-          ? `break at ${timeText(Date.parse(current.starts_at) + current.break_at_seconds * 1000)}` : "",
-        `ends at ${timeText(endsAt(current))}`,
+        breakLeft ? `break at ${timeText(now() + (current.break_at_seconds - p.pos) / p.rate * 1000)}` : "",
+        `ends at ${timeText(now() + ((current.duration_seconds - p.pos) / p.rate + breakLeft) * 1000)}`,
       ].filter(Boolean).join(", ");
+      show("speed-box", current.allow_speed);
+      $("speed").value = String(p.rate);
     }
   }
   drawTimetable();
@@ -260,8 +291,12 @@ function tick() {
   if (p.name === "play" && joined && !problem) {
     if (!current.video_id) load();
     else if (!player) makePlayer();
-    else if (watching) follow(p.pos);
-  } else if (playerReady && [1, 3].includes(player.getPlayerState())) player.pauseVideo();
+    else if (watching) follow(p.pos, p.rate);
+  } else {
+    if (unsent) report(lastPos !== null);
+    lastPos = null;
+    if (playerReady && [1, 3].includes(player.getPlayerState())) player.pauseVideo();
+  }
 }
 
 function join() {
@@ -271,6 +306,7 @@ function join() {
 }
 $("join").addEventListener("click", () => { wanted = current?.id ?? wanted; join(); });
 $("volume").addEventListener("input", setVolume);
+$("speed").addEventListener("change", () => { setSpeed(current, Number($("speed").value)); tick(); });
 $("mute").addEventListener("click", () => {
   if (!playerReady) return;
   const mute = !player.isMuted();
@@ -299,7 +335,7 @@ await load();
 listen(() => setTimeout(load, Math.random() * 1500));
 setInterval(load, 15000);
 setInterval(tick, 500);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) report(true); else load(); });
 </script><script src="js/motion.js"></script>
 </body>
 </html>

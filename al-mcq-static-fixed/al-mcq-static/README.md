@@ -170,6 +170,10 @@ Set up once: Supabase → SQL Editor → run `supabase/migration-live-classes.sq
   add a video and press **Start now**.
 - Students never read the `live_classes` table. `get_live_classes()` gives them the timetable and
   holds back the video until one minute before the start.
+- **Let students change speed** is set per class. Each student then has their own place in the video,
+  kept on their device; they still can't pause or skip, and their break comes at the same place.
+- **Students** on a class in the timetable shows who joined, how much of the video each student
+  watched, and their papers in that subject since the class.
 - `live.html` never loads ads, so nothing covers the video.
 
 ---
