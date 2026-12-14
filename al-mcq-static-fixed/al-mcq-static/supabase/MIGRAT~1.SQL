@@ -1,0 +1,101 @@
+-- =====================================================================
+-- Live classes: a timetable of YouTube lessons that every student watches
+-- at the same moment, with a break in the middle.
+-- Paste this whole file into Supabase → SQL Editor → New query → Run.
+-- Needs schema.sql (is_staff) to be in place already. Safe to run again.
+-- =====================================================================
+
+create table if not exists live_classes (
+  id                   uuid primary key default gen_random_uuid(),
+  title                text not null,
+  subject              text not null check (subject in ('physics','chemistry')),
+  teacher              text,
+  starts_at            timestamptz not null,
+  ended_at             timestamptz,            -- set when staff end a class early
+  video_id             text check (video_id ~ '^[A-Za-z0-9_-]{11}$'),
+  duration_seconds     int not null default 0 check (duration_seconds >= 0),
+  break_at_seconds     int not null default 0 check (break_at_seconds >= 0),
+  break_length_seconds int not null default 0 check (break_length_seconds >= 0),
+  created_by           uuid references profiles(id) on delete set null,
+  created_at           timestamptz default now(),
+  constraint live_video_has_length check (video_id is null or duration_seconds > 0),
+  constraint live_break_inside_video check (
+    video_id is null or break_length_seconds = 0
+    or (break_at_seconds > 0 and break_at_seconds < duration_seconds))
+);
+create index if not exists live_classes_starts_at_idx on live_classes (starts_at);
+
+-- Students get no policy on this table at all, the same way as questions.
+-- They read it through get_live_classes(), which holds the video back.
+alter table live_classes enable row level security;
+drop policy if exists "staff manage live classes" on live_classes;
+create policy "staff manage live classes" on live_classes for all
+  using (is_staff()) with check (is_staff());
+
+-- The timetable for signed-in students. video_id is only filled in from one
+-- minute before the start until the class is over, so nobody can open the
+-- lesson on YouTube early from here. now_ms lets every page correct its own
+-- clock, which is what keeps students at the same place in the video.
+create or replace function get_live_classes()
+returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception 'Please sign in.'; end if;
+  if exists (select 1 from profiles where id = auth.uid() and is_suspended) then
+    raise exception 'Your account is suspended';
+  end if;
+
+  return jsonb_build_object(
+    'now_ms', (extract(epoch from clock_timestamp()) * 1000)::bigint,
+    'classes', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', c.id, 'title', c.title, 'subject', c.subject, 'teacher', c.teacher,
+        'starts_at', c.starts_at, 'ended_at', c.ended_at,
+        'has_video', c.video_id is not null,
+        'video_id', case when c.ended_at is null
+                          and now() >= c.starts_at - interval '1 minute'
+                          and now() <  c.starts_at + make_interval(secs => c.duration_seconds + c.break_length_seconds)
+                         then c.video_id end,
+        'duration_seconds', c.duration_seconds,
+        'break_at_seconds', c.break_at_seconds,
+        'break_length_seconds', c.break_length_seconds
+      ) order by c.starts_at)
+      from (
+        select * from live_classes
+         where starts_at > now() - interval '12 hours'
+           and starts_at < now() + interval '30 days'
+         order by starts_at limit 60
+      ) c
+    ), '[]'::jsonb)
+  );
+end;
+$$;
+
+-- Start and end use the database's clock, never the teacher's computer clock.
+-- These run with the caller's own rights, so the staff policy above decides.
+create or replace function start_live_class(p_id uuid)
+returns void
+language plpgsql security invoker set search_path = public as $$
+begin
+  update live_classes set starts_at = now(), ended_at = null
+   where id = p_id and video_id is not null;
+  if not found then raise exception 'Add a video before you start this class.'; end if;
+end;
+$$;
+
+create or replace function end_live_class(p_id uuid)
+returns void
+language plpgsql security invoker set search_path = public as $$
+begin
+  update live_classes set ended_at = now() where id = p_id;
+  if not found then raise exception 'That class was not found.'; end if;
+end;
+$$;
+
+revoke all on function get_live_classes()      from public, anon;
+revoke all on function start_live_class(uuid)  from public, anon;
+revoke all on function end_live_class(uuid)    from public, anon;
+grant execute on function get_live_classes()     to authenticated;
+grant execute on function start_live_class(uuid) to authenticated;
+grant execute on function end_live_class(uuid)   to authenticated;
+grant select, insert, update, delete on live_classes to authenticated;
