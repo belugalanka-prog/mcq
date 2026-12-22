@@ -171,6 +171,10 @@ Set up once: Supabase → SQL Editor → run `supabase/migration-live-classes.sq
   add a video and press **Start now**.
 - Students never read the `live_classes` table. `get_live_classes()` gives them the timetable and
   holds back the video until one minute before the start.
+- **Tutors** (`/pages/admin/live-tutors.html`) belong to one subject. `live.html` shows a section for
+  each subject and a card for each tutor in it. A hidden tutor's classes still show under their name.
+- **Requests** (`/pages/admin/live-requests.html`): students pick a subject, tutor and lesson, or type
+  their own, with up to 3 times. Planning a class from a request tells the student automatically.
 - **Let students change speed** is set per class. Each student then has their own place in the video,
   kept on their device; they still can't pause or skip, and their breaks come at the same places.
 - **Students** on a class in the timetable shows who joined, how much of the video each student

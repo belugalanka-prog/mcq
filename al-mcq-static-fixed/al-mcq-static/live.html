@@ -50,9 +50,9 @@
   .live-foot label{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--muted)}
   .live-foot input[type=range]{width:110px;accent-color:var(--brand)}
   .live-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:14px 24px;border-top:1px solid var(--hairline)}
-  .live-row:first-child{border-top:none}
-  .live-row time{width:84px;font-size:14px;font-weight:600}
+  .tutor-head + .live-row{border-top:none}
   .live-row div{flex:1 1 180px;min-width:0}
+  .tutor-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:18px 24px;border-bottom:1px solid var(--hairline)}
   @media(max-width:600px){.live-screen:not(.playing){aspect-ratio:auto;min-height:260px}}
 </style>
 </head>
@@ -89,10 +89,37 @@
   </div>
 
   <div class="row" style="justify-content:space-between;margin:32px 0 12px">
-    <h2 style="font-size:20px">Class timetable</h2>
+    <h2 style="font-size:20px">Classes by tutor</h2>
     <a href="pages/admin/live.html" class="pill pill-soft hidden" id="edit-timetable">Edit timetable</a>
   </div>
+  <div class="row" id="subject-tabs" role="group" aria-label="Show subject"></div>
   <div id="timetable" class="no-motion"></div>
+
+  <div class="grid split-c" id="request" style="margin-top:32px;align-items:start">
+    <div class="card card-pad">
+      <div class="card-head"><h2>Request a lesson</h2></div>
+      <p class="muted" style="font-size:13px;margin-bottom:12px">Tell us which lesson you want, who should teach it and when you can watch.</p>
+      <form id="lesson-form" style="display:flex;flex-direction:column;gap:12px" novalidate>
+        <div class="grid g2">
+          <label><span class="field-label">Subject</span><select class="field" name="subject"><option value="physics">Physics</option><option value="chemistry">Chemistry</option></select></label>
+          <label><span class="field-label">Tutor</span><select class="field" name="tutor"></select></label>
+        </div>
+        <label id="tutor-other" class="hidden"><span class="field-label">Tutor's name</span><input class="field" name="tutorName" maxlength="80"></label>
+        <label><span class="field-label">Lesson</span><select class="field" name="lesson"></select></label>
+        <label id="lesson-other" class="hidden"><span class="field-label">What do you want to learn?</span><input class="field" name="lessonName" maxlength="140"></label>
+        <div id="lesson-times" style="display:flex;flex-direction:column;gap:12px"></div>
+        <div><button type="button" class="pill pill-soft" id="add-time">Add another time</button></div>
+        <label><span class="field-label">Anything else? (optional)</span><textarea class="field" name="note" rows="2" maxlength="500"></textarea></label>
+        <div class="hp-field" aria-hidden="true"><label>Leave this empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+        <button type="submit" class="pill pill-brand" style="justify-content:center">Send request</button>
+        <p id="lesson-msg" class="form-msg" role="status" aria-live="polite"></p>
+      </form>
+    </div>
+    <div class="card card-pad">
+      <div class="card-head"><h2>Your lesson requests</h2></div>
+      <div id="my-lessons"><p class="muted" style="font-size:14px">Loading…</p></div>
+    </div>
+  </div>
 </div>
 <script type="module">
 import { requireUser } from "./js/auth.js";
@@ -100,6 +127,8 @@ import { mountRail, mountTopbar, mountFooter } from "./js/shell.js";
 import { supabase } from "./js/supabase.js";
 import { esc, qs, titleCase } from "./js/format.js";
 import { fetchClasses, myPhase, setSpeed, isOn, now, timeText, dayText, countdown, loadYouTube, listen } from "./js/live.js?v=3";
+import { mountLessonRequests } from "./js/lesson-requests.js";
+import { dbError } from "./js/db.js";
 
 const session = await requireUser();
 if (!session) throw new Error("redirecting");
@@ -139,27 +168,62 @@ function notice(title, text = "", button = "") {
 
 function nextText() {
   const next = classes.find((c) => myPhase(c).name === "soon");
-  return next ? `Next class: ${next.title}, ${when(next).replace(/^T/, "t")}.` : "New classes show up in the timetable below.";
+  return next ? `Next class: ${next.title}, ${when(next).replace(/^T/, "t")}.` : "New classes show up below.";
 }
+
+/* ---------- subjects, then tutors, then their classes ---------- */
+const SUBJECTS = [["physics", "Physics"], ["chemistry", "Chemistry"]];
+let tutors = [], subject = SUBJECTS.some(([k]) => k === qs("subject")) ? qs("subject") : "";
+
+function drawTabs() {
+  $("subject-tabs").innerHTML = [["", "All subjects"], ...SUBJECTS].map(([k, l]) =>
+    `<button type="button" class="pill ${k === subject ? "pill-brand" : "pill-ghost"}" data-subject="${k}" aria-pressed="${k === subject}">${l}</button>`).join("");
+}
+$("subject-tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-subject]");
+  if (!b) return;
+  subject = b.dataset.subject;
+  drawTabs();
+  if (classes) drawTimetable();
+  $("subject-tabs").querySelector(`[data-subject="${subject}"]`).focus();
+});
+
+const classRow = (c) => `
+  <div class="live-row">
+    <div><p style="font-size:14px;font-weight:500">${esc(c.title)}</p><p class="num muted" style="margin-top:2px;font-size:13px">${when(c)}</p></div>
+    ${isOn(c) ? (c === current && joined ? `<span class="chip">Watching</span>` : `<button type="button" class="pill pill-brand" data-class="${esc(c.id)}">Join class</button>`) : ""}
+  </div>`;
+const tutorCard = (s, t, list) => `
+  <div class="card">
+    <div class="tutor-head">
+      <div style="flex:1 1 160px;min-width:0"><h4 class="display" style="font-size:16px">${esc(t.name)}</h4>${t.about ? `<p class="muted" style="margin-top:4px;font-size:13px">${esc(t.about)}</p>` : ""}</div>
+      ${t.id ? `<button type="button" class="pill pill-soft" data-ask="${esc(t.id)}" data-ask-subject="${s}" aria-label="Request a lesson from ${esc(t.name)}">Request a lesson</button>` : ""}
+    </div>
+    ${list.map(classRow).join("") || `<p class="muted" style="padding:16px 24px;font-size:14px">No classes planned yet.</p>`}
+  </div>`;
 
 function drawTimetable() {
   const rows = classes.filter((c) => myPhase(c).name !== "ended");
-  const days = Map.groupBy ? Map.groupBy(rows, (c) => dayText(Date.parse(c.starts_at))) : rows.reduce((m, c) => {
-    const d = dayText(Date.parse(c.starts_at));
-    return m.set(d, [...(m.get(d) ?? []), c]);
-  }, new Map());
-  const html = rows.length ? [...days].map(([day, list]) => `
-    <p class="section-label">${day}</p>
-    <div class="card">${list.map((c) => `
-      <div class="live-row">
-        <time class="num" datetime="${esc(c.starts_at)}">${timeText(Date.parse(c.starts_at))}</time>
-        <div><p style="font-size:14px;font-weight:500">${esc(c.title)}</p><p class="muted" style="margin-top:2px;font-size:13px">${esc(about(c))}</p></div>
-        ${isOn(c) ? (c === current ? `<span class="chip">On now</span>` : `<button type="button" class="pill pill-brand" data-class="${esc(c.id)}">Join class</button>`) : ""}
-      </div>`).join("")}</div>`).join("")
-    : `<div class="card"><p class="state-empty">No classes on the timetable yet. Check back soon.</p></div>`;
+  const html = SUBJECTS.filter(([k]) => !subject || k === subject).map(([k, label]) => {
+    const mine = rows.filter((c) => c.subject === k), listed = tutors.filter((t) => t.subject === k);
+    const cards = listed.map((t) => tutorCard(k, t, mine.filter((c) => c.tutor_id === t.id)));
+    // Classes with no tutor, or with one who is hidden from the list.
+    const rest = new Map();
+    for (const c of mine) if (!listed.some((t) => t.id === c.tutor_id)) {
+      const name = c.teacher || "Other classes";
+      rest.set(name, [...(rest.get(name) ?? []), c]);
+    }
+    for (const [name, list] of rest) cards.push(tutorCard(k, { name }, list));
+    return `
+      <h3 style="font-size:17px;margin:24px 0 12px">${label}</h3>
+      ${cards.length ? `<div class="grid g2" style="align-items:start">${cards.join("")}</div>`
+        : `<div class="card"><p class="state-empty">No ${k} tutors or classes yet. You can still request a lesson below.</p></div>`}`;
+  }).join("");
   if (html !== timetable) { timetable = html; $("timetable").innerHTML = html; }
 }
 $("timetable").addEventListener("click", (e) => {
+  const ask = e.target.closest("[data-ask]");
+  if (ask) { requests.ask(ask.dataset.askSubject, ask.dataset.ask); return; }
   const b = e.target.closest("[data-class]");
   if (!b) return;
   wanted = b.dataset.class;
@@ -329,10 +393,17 @@ async function load() {
   classes = rows;
   tick();
 }
+drawTabs();
+const { data: tutorRows, error: tutorError } = await supabase.from("tutors").select("*").eq("is_active", true).order("name");
+dbError(tutorError, "loading tutors", { silent: true });
+tutors = tutorRows ?? [];
+const requests = mountLessonRequests({ userId: session.user.id, tutors });
+requests.load();
 await load();
 // Spread students out a little, so a whole class does not ask at the same moment.
 listen(() => setTimeout(load, Math.random() * 1500));
 setInterval(load, 15000);
+setInterval(requests.load, 60000);
 setInterval(tick, 500);
 document.addEventListener("visibilitychange", () => { if (document.hidden) report(true); else load(); });
 </script><script src="js/motion.js"></script>
