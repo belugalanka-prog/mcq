@@ -17,12 +17,13 @@ const NAV = [
 
 export function mountAdminShell(title, actionHtml = "") {
   const path = location.pathname.split("/").pop();
+  const section = path.startsWith("live-") ? "live.html" : path; // Requests and Tutors belong to Live classes
   const isHome = path === "index.html" || path === "";
   document.getElementById("admin-header").innerHTML = `
     ${isHome ? "" : `<button type="button" id="admin-back" class="back-btn" aria-label="Back" title="Back">${ICON_BACK}</button>`}
     <p class="display" style="font-size:16px;margin-right:8px">Admin</p>
     <nav class="row">
-      ${NAV.map(([href,label]) => `<a href="${href}" class="pill ${href===path?"pill-soft":"pill-ghost"}">${label}</a>`).join("")}
+      ${NAV.map(([href,label]) => `<a href="${href}" class="pill ${href===section?"pill-soft":"pill-ghost"}">${label}</a>`).join("")}
     </nav>
     <div class="row" style="margin-left:auto">
       <div class="theme-toggle" id="theme-toggle">
