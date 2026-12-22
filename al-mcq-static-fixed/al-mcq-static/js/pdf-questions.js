@@ -10,7 +10,7 @@
 export function textRuns(items, viewport) {
   const parts = items.filter((i) => i.str.trim()).map((i) => {
     const [x, y] = viewport.convertToViewportPoint(i.transform[4], i.transform[5]);
-    return { s: i.str, x, r: x + i.width, y, h: i.height || 10 };
+    return { s: i.str, x, r: x + i.width * viewport.scale, y, h: (i.height || 10) * viewport.scale };
   }).sort((a, b) => a.y - b.y || a.x - b.x);
   const lines = [];
   for (const p of parts) {
@@ -86,6 +86,21 @@ export function findAnswers(pages, max = 60) {
     if (found.size > best.size) best = found;
   }
   return best.size >= 8 ? best : new Map();
+}
+
+/** Green highlighter on the right side: many teachers mark the answer with it, where a worked answer ends. */
+export function readGreen({ data, width: w, height: h }, scale) {
+  const out = []; let from = -1, x0 = w, x1 = 0, miss = 0;
+  for (let y = 0; y <= h; y++) {
+    let c = 0, a = w, b = 0;
+    if (y < h) for (let x = Math.round(w * 0.45); x < w; x += 2) {
+      const i = (y * w + x) * 4, r = data[i], g = data[i + 1], bl = data[i + 2];
+      if (g > 150 && g - r > 40 && g - bl > 60) { c += 2; if (x < a) a = x; if (x > b) b = x; }
+    }
+    if (c > 14 * scale) { if (from < 0) { from = y; x0 = w; x1 = 0; } x0 = Math.min(x0, a); x1 = Math.max(x1, b); miss = 0; }
+    else if (from >= 0 && ++miss > 3 * scale) { const y1 = y - miss; if (y1 - from > 3 * scale) out.push({ y0: from / scale, y1: y1 / scale, x0: x0 / scale, x1: x1 / scale }); from = -1; miss = 0; }
+  }
+  return out;
 }
 
 /** Where the ink is on a drawn page. image: { data, width, height } (RGBA), scale: pixels per point. */
@@ -255,6 +270,53 @@ export function makeBoxes(pages, numbers, notes = []) {
   }
   // Notes were found before the page was finished, so put everything back in reading order.
   return sortBoxes(boxes);
+}
+
+/** Handwriting between two heights, as [top, bottom], or null. Ruled lines are too thin to count. */
+function writing(p, y0, y1) {
+  let top = Infinity, bottom = 0, places = 0;
+  for (let x = p.width * 0.05; x < p.width * 0.82; x += 10) {
+    if (x > p.width * 0.11 && x < p.width * 0.15) continue; // the notebook's own margin line
+    const marks = p.ink.bands(x, x + 10, y0, y1).filter(([a, b]) => b - a >= 4.5);
+    if (!marks.length) continue;
+    places++; top = Math.min(top, marks[0][0]); bottom = Math.max(bottom, marks.at(-1)[1]);
+  }
+  return places >= 3 ? [top, bottom] : null;
+}
+
+/** Worked answers in a marking: each one ends at a green answer mark (page.ends). Up to `total` of them. */
+export function makeAnswerBoxes(pages, total) {
+  const used = pages.map((p, i) => i).filter((i) => pages[i].ink);
+  if (!used.some((i) => pages[i].ends.length)) return [];
+  // The notebook prints the same thing at the top and bottom of every page. Leave that out.
+  const inked = (y0, y1) => used.filter((i) => pages[i].ink.bands(0, 1e9, y0 * pages[i].height, y1 * pages[i].height).length).length >= used.length * 0.7;
+  let head = 0, foot = 1;
+  for (let y = 0; y < 0.105; y += 0.004) if (inked(y, y + 0.004)) head = y + 0.006;
+  for (let y = 0.996; y > 0.93; y -= 0.004) if (inked(y, y + 0.004)) foot = y - 0.002;
+  const boxes = [];
+  let n = 1, open = false, begun = false; // open: question n has started on an earlier page
+  for (const page of used) {
+    const p = pages[page], x0 = p.width * 0.03, x1 = p.width * 0.97;
+    const add = (y0, y1) => { boxes.push({ page, x0, x1, y0: Math.max(0, y0), y1: Math.min(p.height, y1), n, kind: open ? "more" : "question" }); };
+    let from = head * p.height;
+    if (!begun) { // the title above the first number is not part of question 1
+      const number = p.ink.bands(p.width * 0.06, p.width * 0.108, from).find(([a, b]) => b - a > 5 && b - a < 40);
+      if (number) from = Math.max(from, number[0] - 5);
+      if (!p.ends.length && !number) continue;
+      begun = true;
+    }
+    for (const end of p.ends) {
+      if (n > total) break;
+      const w = writing(p, from, end.y1);
+      add(Math.max(from, (w ? w[0] : end.y0) - 3), end.y1 + 4);
+      n++; open = false; from = end.y1 + 7; // clear of the brackets around the mark
+    }
+    if (n > total) break;
+    const rest = writing(p, from, Math.max(foot * p.height, from));
+    if (rest) { add(Math.max(from, rest[0] - 3), rest[1] + 3); open = true; }
+  }
+  // What comes after the last mark was never finished, so it is not a worked answer.
+  return boxes.filter((b) => b.n < n);
 }
 
 export const sortBoxes = (boxes) => boxes.sort((a, b) => a.page - b.page || (a.x0 - b.x0 > 40 ? 1 : b.x0 - a.x0 > 40 ? -1 : a.y0 - b.y0));
