@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Admin: Lesson requests | A/L Master</title>
+<meta name="description" content="A/L Master admin — lesson requests from students. Staff only.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#5a4be1">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://quhtajfhcsuqfrwsxmbg.supabase.co" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'"><noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600&display=swap" rel="stylesheet"></noscript>
+<link rel="stylesheet" href="../../css/styles.css">
+<script src="../../config.js"></script>
+<script src="../../js/consent.js" defer></script>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'light'}catch(e){}</script>
+</head>
+<body>
+<div style="max-width:1000px;margin:0 auto;padding:24px 20px">
+  <div class="row" id="admin-header" style="margin-bottom:24px"></div>
+  <h1 id="admin-title" style="font-size:30px;margin-bottom:20px"></h1>
+  <div class="row" id="tabs" style="margin-bottom:20px"></div>
+
+  <div class="card">
+    <div class="card-pad" style="padding-bottom:0"><div class="card-head"><h2>Lesson requests</h2>
+      <select class="field" id="status" aria-label="Show requests" style="width:auto"><option value="open">Waiting</option><option value="planned">Planned</option><option value="declined">Not possible</option></select></div></div>
+    <div id="list"><p class="card-pad muted" style="font-size:14px">Loading…</p></div>
+  </div>
+</div>
+<script type="module">
+import { requireStaff } from "../../js/auth.js";
+import { supabase } from "../../js/supabase.js";
+import { mountAdminShell } from "../../js/admin-shell.js";
+import { esc, qs, titleCase } from "../../js/format.js";
+import { dbError, toast } from "../../js/db.js";
+import { mountLiveTabs } from "../../js/live-admin.js";
+import { timeText, dayText, now } from "../../js/live.js?v=3";
+
+const session = await requireStaff();
+if (!session) throw new Error("redirecting");
+mountAdminShell("Live classes");
+mountLiveTabs();
+
+const listEl = document.getElementById("list"), statusEl = document.getElementById("status");
+const EMPTY = { open: "No requests are waiting.", planned: "No planned requests.", declined: "No declined requests." };
+const when = (t) => `${dayText(Date.parse(t))} at ${timeText(Date.parse(t))}`;
+let rows = [];
+
+async function load() {
+  const status = statusEl.value;
+  const [{ data, error }, { data: classes, error: classError }] = await Promise.all([
+    supabase.from("lesson_requests").select("*,profiles(full_name),tutors(name),live_classes(title,starts_at)")
+      .eq("status", status).order("created_at", { ascending: status === "open" }).limit(100),
+    supabase.from("live_classes").select("id,title,subject,starts_at").gt("starts_at", new Date().toISOString()).order("starts_at").limit(60),
+  ]);
+  if (dbError(error, "loading lesson requests") || dbError(classError, "loading classes") || status !== statusEl.value) return;
+  rows = data;
+  listEl.innerHTML = rows.length ? rows.map((r) => {
+    const open = r.status === "open", same = classes.filter((c) => c.subject === r.subject);
+    const upcoming = r.times.map((t, i) => ({ t, i })).filter(({ t }) => Date.parse(t) > now());
+    return `
+    <div class="row" data-id="${r.id}" style="padding:16px 24px;gap:12px 16px;border-top:1px solid var(--hairline);align-items:flex-start">
+      <div style="flex:1 1 280px;min-width:0">
+        <p style="font-size:14px;font-weight:500">${esc(r.lesson)}</p>
+        <p class="muted" style="margin-top:4px;font-size:13px">${esc([titleCase(r.subject), r.tutors?.name || (r.tutor_name ? `${r.tutor_name} (typed)` : "Any tutor")].join(", "))}</p>
+        ${r.note ? `<p style="margin-top:8px;font-size:14px;white-space:pre-wrap">${esc(r.note)}</p>` : ""}
+        ${r.reply ? `<p style="margin-top:8px;font-size:13px">Your reply: ${esc(r.reply)}</p>` : ""}
+        ${r.live_classes ? `<p style="margin-top:8px;font-size:13px;color:var(--brand-text)">Class: ${esc(r.live_classes.title)}, ${when(r.live_classes.starts_at)}</p>` : ""}
+        <p class="muted" style="margin-top:6px;font-size:12.5px">Requested by <a class="link" href="user.html?id=${r.user_id}">${esc(r.profiles?.full_name || "Student")}</a>, ${dayText(Date.parse(r.created_at)).toLowerCase() === "today" ? "today" : dayText(Date.parse(r.created_at))}</p>
+      </div>
+      <div style="flex:1 1 260px;display:flex;flex-direction:column;gap:8px">
+        ${open ? `
+          <p class="muted" style="font-size:13px">${upcoming.length ? "Plan a class at a time they can watch" : "The times they asked for have passed"}</p>
+          ${upcoming.map(({ t, i }) => `<a class="pill pill-soft num" style="justify-content:center" href="live.html?request=${r.id}&time=${i}">${when(t)}</a>`).join("")
+            || `<a class="pill pill-soft" style="justify-content:center" href="live.html?request=${r.id}">Plan at another time</a>`}
+          ${same.length ? `<select class="field" data-link aria-label="Use a class already in the timetable"><option value="">Or use a class you already planned</option>${same.map((c) => `<option value="${c.id}">${esc(c.title)}, ${when(c.starts_at)}</option>`).join("")}</select>` : ""}
+          <button class="pill pill-ghost" data-do="decline" style="justify-content:center">Not possible</button>`
+        : `<button class="pill pill-ghost" data-do="reopen" style="justify-content:center">Move back to waiting</button>`}
+      </div>
+    </div>`;
+  }).join("") : `<p class="card-pad muted" style="font-size:14px">${EMPTY[status]}</p>`;
+}
+
+async function answer(id, values, done) {
+  const { error } = await supabase.from("lesson_requests")
+    .update({ class_id: null, reply: null, resolved_at: new Date().toISOString(), ...values }).eq("id", id);
+  if (dbError(error, "answering the request")) return;
+  toast(done, "success");
+  mountLiveTabs(); load();
+}
+listEl.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-do]");
+  if (!btn) return;
+  const id = btn.closest("[data-id]").dataset.id;
+  if (btn.dataset.do === "reopen") return answer(id, { status: "open", resolved_at: null }, "Moved back to waiting.");
+  const reply = prompt("Tell the student why. You can leave this empty.", "");
+  if (reply === null) return;                        // they pressed Cancel
+  answer(id, { status: "declined", reply: reply.trim().slice(0, 500) || null }, "The student can see your answer.");
+});
+listEl.addEventListener("change", (e) => {
+  if (!e.target.matches("[data-link]") || !e.target.value) return;
+  answer(e.target.closest("[data-id]").dataset.id, { status: "planned", class_id: e.target.value }, "The student can see the class now.");
+});
+statusEl.addEventListener("change", load);
+load();
+</script><script src="../../js/motion.js"></script>
+</body>
+</html>

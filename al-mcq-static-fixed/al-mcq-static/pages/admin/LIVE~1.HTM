@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Admin: Live classes | A/L Master</title>
+<meta name="description" content="A/L Master admin — live classes. Staff only.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#5a4be1">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://quhtajfhcsuqfrwsxmbg.supabase.co" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'"><noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600&display=swap" rel="stylesheet"></noscript>
+<link rel="stylesheet" href="../../css/styles.css">
+<script src="../../config.js"></script>
+<script src="../../js/consent.js" defer></script>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'light'}catch(e){}</script>
+</head>
+<body>
+<div style="max-width:1000px;margin:0 auto;padding:24px 20px">
+  <div class="row" id="admin-header" style="margin-bottom:24px"></div>
+  <h1 id="admin-title" style="font-size:30px;margin-bottom:20px"></h1>
+
+  <div class="row" id="tabs" style="margin-bottom:20px"></div>
+
+  <div class="card card-pad">
+    <div class="card-head"><h2 id="form-title">New class</h2></div>
+    <div class="hidden" id="request-note" style="background:var(--brand-soft);border-radius:16px;padding:14px 18px;margin-bottom:16px;font-size:14px;line-height:1.6"></div>
+    <form id="class-form" style="display:flex;flex-direction:column;gap:14px">
+      <div class="grid g3">
+        <label><span class="field-label">Subject</span><select class="field" name="subject"><option value="physics">Physics</option><option value="chemistry">Chemistry</option></select></label>
+        <label><span class="field-label">Tutor</span><select class="field" name="tutor"></select></label>
+        <label><span class="field-label">Starts at</span><input class="field" name="starts" type="datetime-local" required></label>
+      </div>
+      <label><span class="field-label">Lesson title (pick a lesson or type your own)</span><input class="field" name="title" maxlength="140" list="lessons" autocomplete="off" required></label>
+      <datalist id="lessons"></datalist>
+      <label><span class="field-label">YouTube link (you can add it later)</span><input class="field" name="link" inputmode="url" autocomplete="off" placeholder="https://www.youtube.com/watch?v=…"></label>
+      <div id="preview" class="hidden" style="aspect-ratio:16/9;max-width:420px;border-radius:14px;overflow:hidden;background:#000"></div>
+      <p id="video-msg" class="form-msg" role="status"></p>
+      <div class="grid g2">
+        <label><span class="field-label">How many breaks</span><select class="field" name="breakCount"><option value="0">No breaks</option><option value="1">1 break</option><option value="2" selected>2 breaks</option><option value="3">3 breaks</option><option value="4">4 breaks</option></select></label>
+        <label><span class="field-label">Minutes for each break</span><input class="field" name="breakLength" type="number" min="1" max="120" step="1" value="15" required></label>
+      </div>
+      <div class="grid g4" id="break-times"></div>
+      <label style="display:flex;align-items:flex-start;gap:10px;font-size:14px"><input type="checkbox" name="allowSpeed" style="width:18px;height:18px;margin:2px 0 0;flex:none;accent-color:var(--brand)">
+        <span>Let students change speed<br><span class="muted" style="font-size:13px">They can watch at 0.75x to 2x, but still can't pause or skip. Leave it off to keep everyone at the same point.</span></span></label>
+      <p class="hidden" id="live-note" style="font-size:13px;color:var(--warn-text)">This class is on now, so its time, video and breaks can't change. You can change the rest.</p>
+      <p class="muted" style="font-size:13px">Breaks are spread evenly when you add a video, and you can change each one. A class with a video starts by itself at its start time.</p>
+      <div class="row">
+        <button class="pill pill-brand" value="save" id="save">Add to timetable</button>
+        <button class="pill pill-soft" value="start" id="start">Start class now</button>
+        <button type="button" class="pill pill-ghost hidden" id="cancel">Cancel</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card no-motion" style="margin-top:16px">
+    <div class="card-pad" style="padding-bottom:0"><div class="card-head"><h2>Timetable</h2>
+      <select class="field" id="filter" aria-label="Show classes of" style="width:auto;max-width:60%"></select></div></div>
+    <div id="list"><p class="card-pad muted" style="font-size:14px">Loading…</p></div>
+  </div>
+</div>
+<script type="module">
+import { requireStaff } from "../../js/auth.js";
+import { supabase } from "../../js/supabase.js";
+import { mountAdminShell } from "../../js/admin-shell.js";
+import { esc, qs, titleCase } from "../../js/format.js";
+import { TOPICS } from "../../js/topics.js";
+import { mountLiveTabs, fetchTutors } from "../../js/live-admin.js";
+import { dbError, toast } from "../../js/db.js";
+import { fetchClasses, phase, endsAt, now, timeText, dayText, countdown, videoId, loadYouTube, listen, announce } from "../../js/live.js?v=3";
+
+const session = await requireStaff();
+if (!session) throw new Error("redirecting");
+mountAdminShell("Live classes");
+mountLiveTabs();
+const tutors = await fetchTutors();
+
+const form = document.getElementById("class-form"), f = form.elements;
+const videoMsg = document.getElementById("video-msg"), previewEl = document.getElementById("preview");
+const listEl = document.getElementById("list");
+let rows = [], editing = null; // editing: the class being changed
+let request = null; // the student's request this new class answers
+let checked = null; // { id, duration } of the video that passed the check
+
+// The form of a date that a datetime-local box needs, in this computer's time zone.
+const forInput = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+const nextHour = () => { const d = new Date(); d.setHours(d.getHours() + 1, 0, 0, 0); return d.getTime(); };
+
+/* ---------- subject decides the tutors and lessons to pick from ---------- */
+const tutorName = (c) => tutors.find((t) => t.id === c.tutor_id)?.name ?? c.teacher;
+/** keep: a tutor to list even if hidden from students, because this class already has them. */
+function fillSubject(keep = null) {
+  const s = f.subject.value;
+  f.tutor.replaceChildren(new Option("No tutor", ""),
+    ...tutors.filter((t) => t.subject === s && (t.is_active || t.id === keep)).map((t) => new Option(t.name, t.id)));
+  f.tutor.value = keep ?? "";
+  document.getElementById("lessons").replaceChildren(...TOPICS[s].map(([en, si]) => new Option(si, en)));
+}
+f.subject.addEventListener("change", () => fillSubject());
+
+/* ---------- video check: also gives the length, which decides the middle ---------- */
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (text, type = "") => { videoMsg.className = `form-msg ${type}`; videoMsg.textContent = text; };
+let checkNo = 0, preview = null;
+
+/* ---------- breaks ---------- */
+const breakTimes = document.getElementById("break-times");
+const breakInputs = () => [...breakTimes.querySelectorAll("input")];
+/** One box for each break. Without saved times (in seconds) the breaks are spread evenly. */
+function drawBreaks(times) {
+  const count = checked ? Number(f.breakCount.value) : 0;
+  f.breakLength.disabled = f.breakCount.value === "0";
+  breakTimes.innerHTML = Array.from({ length: count }, (_, i) => {
+    const at = times?.[i] ?? checked.duration * (i + 1) / (count + 1);
+    return `<label><span class="field-label">Break ${i + 1} after (minutes)</span><input class="field" type="number" min="1" step="1" required value="${Math.max(1, Math.round(at / 60))}"></label>`;
+  }).join("");
+}
+f.breakCount.addEventListener("change", () => drawBreaks());
+
+function clearVideo() { checkNo++; checked = null; drawBreaks(); preview?.destroy?.(); preview = null; previewEl.classList.add("hidden"); say(""); }
+
+async function checkVideo() {
+  const link = f.link.value.trim(), id = videoId(link);
+  if (id && checked?.id === id) return;
+  clearVideo();
+  const mine = checkNo;
+  if (!link) return;
+  if (!id) return say("That isn't a YouTube video link. Copy the link from the video's Share button.", "err");
+  say("Checking the video…");
+  try {
+    const YT = await loadYouTube();
+    if (mine !== checkNo) return;
+    previewEl.innerHTML = `<div id="yt-preview"></div>`;
+    previewEl.classList.remove("hidden");
+    let failed = 0, duration = 0;
+    await new Promise((resolve) => {
+      preview = new YT.Player("yt-preview", {
+        host: "https://www.youtube-nocookie.com", videoId: id, width: "100%", height: "100%",
+        playerVars: { playsinline: 1, rel: 0, origin: location.origin },
+        events: { onReady: resolve, onError: (e) => { failed = e.data; resolve(); } },
+      });
+    });
+    for (let i = 0; i < 24 && !failed && mine === checkNo; i++) {
+      duration = preview.getDuration() || 0;
+      if (duration) break;
+      if (i === 4) { preview.mute(); preview.playVideo(); } // sometimes the length only comes once it plays
+      await wait(500);
+    }
+    if (mine !== checkNo) return;
+    if (preview.isMuted?.()) { preview.pauseVideo(); preview.unMute(); }
+    if (failed || !duration) {
+      return say(failed === 101 || failed === 150
+        ? "This video can't be played on other sites. Turn on Allow embedding for it in YouTube Studio."
+        : "This video can't be used. It must be Public or Unlisted, and a finished video, not a live stream.", "err");
+    }
+    checked = { id, duration: Math.floor(duration) };
+    drawBreaks();
+    say(`Video is ready. Length ${countdown(duration)}.`, "ok");
+  } catch {
+    if (mine === checkNo) say("YouTube didn't load. Check your connection and try again.", "err");
+  }
+}
+let typing;
+f.link.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(checkVideo, 500); });
+
+/* ---------- form ---------- */
+const isLive = (c) => ["play", "break"].includes(phase(c).name);
+/** While a class is on, changing its time, video or breaks would make the video jump for students. */
+function lockForm(live) {
+  for (const el of [f.starts, f.link, f.breakCount, f.breakLength, ...breakInputs()]) el.disabled = live;
+  document.getElementById("start").classList.toggle("hidden", live);
+  document.getElementById("live-note").classList.toggle("hidden", !live);
+}
+function resetForm() {
+  editing = null; request = null;
+  form.reset(); clearVideo(); lockForm(false); fillSubject();
+  document.getElementById("request-note").classList.add("hidden");
+  f.starts.value = forInput(nextHour());
+  document.getElementById("form-title").textContent = "New class";
+  document.getElementById("save").textContent = "Add to timetable";
+  document.getElementById("cancel").classList.add("hidden");
+}
+document.getElementById("cancel").addEventListener("click", resetForm);
+
+function edit(c, focusVideo) {
+  resetForm();
+  editing = c;
+  f.title.value = c.title; f.subject.value = c.subject; fillSubject(c.tutor_id); f.allowSpeed.checked = c.allow_speed;
+  f.starts.value = forInput(Date.parse(c.starts_at));
+  if (c.video_id) {
+    f.link.value = `https://youtu.be/${c.video_id}`;
+    checked = { id: c.video_id, duration: c.duration_seconds };
+    say(`Video is ready. Length ${countdown(c.duration_seconds)}.`, "ok");
+    f.breakCount.value = String(c.break_times.length);
+    if (c.break_times.length) f.breakLength.value = Math.round(c.break_length_seconds / 60);
+    drawBreaks(c.break_times);
+  }
+  if (isLive(c)) lockForm(true);
+  document.getElementById("form-title").textContent = "Edit class";
+  document.getElementById("save").textContent = "Save changes";
+  document.getElementById("cancel").classList.remove("hidden");
+  form.scrollIntoView({ block: "center" });
+  (focusVideo ? f.link : f.title).focus({ preventScroll: true });
+}
+
+/* ---------- planning a class a student asked for (from the Requests tab) ---------- */
+async function loadRequest() {
+  const id = qs("request"), timeNumber = Number(qs("time", 0));
+  if (!id) return;
+  history.replaceState(null, "", "live.html"); // so a reload starts clean
+  const { data: r, error } = await supabase.from("lesson_requests").select("*,profiles(full_name),tutors(name)").eq("id", id).single();
+  if (dbError(error, "loading the request")) return;
+  request = r;
+  const tutor = tutors.find((t) => t.id === r.tutor_id) ?? tutors.find((t) => t.subject === r.subject && t.name.toLowerCase() === r.tutor_name?.trim().toLowerCase());
+  f.subject.value = r.subject; fillSubject(tutor?.id);
+  f.title.value = r.lesson;
+  const time = r.times[timeNumber] ?? r.times[0];
+  if (Date.parse(time) > now()) f.starts.value = forInput(Date.parse(time));
+  const note = document.getElementById("request-note");
+  note.innerHTML = `<b>${esc(r.profiles?.full_name || "A student")}</b> asked for ${esc(r.lesson)} with ${esc(r.tutors?.name || r.tutor_name || "any tutor")}.
+    ${r.note ? `<br>“${esc(r.note)}”` : ""}${r.tutor_name && !tutor ? `<br>${esc(r.tutor_name)} is not in your tutor list yet. <a class="link" href="live-tutors.html?subject=${r.subject}&name=${encodeURIComponent(r.tutor_name)}">Add this tutor</a>` : ""}`;
+  note.classList.remove("hidden");
+  document.getElementById("form-title").textContent = "Plan a requested class";
+  document.getElementById("cancel").classList.remove("hidden");
+}
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const was = editing && phase(editing).name;
+  const moved = !editing || f.starts.value !== forInput(Date.parse(editing.starts_at));
+  // Saving a video into a class that students are already waiting for starts it.
+  const startNow = e.submitter?.value === "start" || (was === "waiting" && !moved && Boolean(checked));
+  const link = f.link.value.trim();
+  if (link && checked?.id !== videoId(link)) { toast("The video isn't ready yet. Wait for “Video is ready”, or clear the link.", "error"); return; }
+  if (startNow && !checked) { toast("Add a YouTube link before you start the class.", "error"); f.link.focus(); return; }
+  const breaks = breakInputs().map((el) => Math.round(Number(el.value) * 60)).sort((a, b) => a - b);
+  const outside = breakInputs().find((el) => !(Number(el.value) > 0 && Number(el.value) * 60 < checked.duration));
+  if (outside) {
+    toast(`Each break must start inside the video, which is ${countdown(checked.duration)} long.`, "error"); outside.focus(); return;
+  }
+  if (new Set(breaks).size < breaks.length) { toast("Two breaks start at the same time. Change one, or choose fewer breaks.", "error"); breakInputs()[0].focus(); return; }
+  const details = {
+    title: f.title.value.trim(), subject: f.subject.value, tutor_id: f.tutor.value || null, teacher: null,
+    allow_speed: f.allowSpeed.checked,
+  };
+  // A class that is on or over keeps its time, video and break unless it is moved to a new time.
+  const detailsOnly = !startNow && !moved && ["play", "break", "ended"].includes(was);
+  const values = detailsOnly ? details : {
+    ...details, ended_at: null,
+    // The box has no seconds, so an unchanged time is kept exactly as it was.
+    starts_at: moved ? new Date(f.starts.value).toISOString() : editing.starts_at,
+    video_id: checked?.id ?? null, duration_seconds: checked?.duration ?? 0,
+    break_times: breaks, break_length_seconds: breaks.length ? Math.round(Number(f.breakLength.value) * 60) : 0,
+  };
+  if (!values.title) { f.title.focus(); return; }
+  if (!startNow && !detailsOnly && phase(values).name === "ended") { toast("That time is in the past. Choose a later start time.", "error"); f.starts.focus(); return; }
+  // Saved as a future class first, so nobody sees it begin before the start call below.
+  if (startNow) values.starts_at = new Date(now() + 3600000).toISOString();
+
+  const buttons = form.querySelectorAll("button"); buttons.forEach((b) => (b.disabled = true));
+  try {
+    const query = editing
+      ? supabase.from("live_classes").update(values).eq("id", editing.id)
+      : supabase.from("live_classes").insert({ ...values, created_by: session.user.id });
+    const { data, error } = await query.select("id").single();
+    if (dbError(error, "saving the class")) return;
+    if (request) {
+      const { error: requestError } = await supabase.from("lesson_requests")
+        .update({ status: "planned", class_id: data.id, resolved_at: new Date().toISOString() }).eq("id", request.id);
+      dbError(requestError, "telling the student"); // the class itself is saved, so carry on
+      mountLiveTabs();
+    }
+    if (startNow) {
+      const { error: startError } = await supabase.rpc("start_live_class", { p_id: data.id });
+      if (dbError(startError, "starting the class")) return;
+    }
+    toast(startNow ? "The class has started."
+      : detailsOnly && !f.starts.disabled && was !== "ended" ? "This class has already started, so only its title, subject, tutor and speed setting were saved."
+      : "Saved.", "success");
+    resetForm();
+    announce();
+  } finally {
+    buttons.forEach((b) => (b.disabled = false));
+    load();
+  }
+});
+
+/* ---------- timetable ---------- */
+const STATE = { soon: "Coming up", waiting: "Waiting for you", play: "On now", break: "On a break", ended: "Finished" };
+// For a class where students pick their speed, this is the place at normal speed.
+const progress = (c, p) => p.name === "play" ? `Playing ${countdown(p.pos)} of ${countdown(c.duration_seconds)}, ends at ${timeText(endsAt(c))}`
+  : p.name === "break" ? `${countdown(p.left)} of break ${p.number} left, ends at ${timeText(endsAt(c))}` : "";
+
+/* ---------- who watched ---------- */
+let open = null, report = null; // the class whose report is showing
+function reportHtml(c, live) {
+  const box = (inner) => `<div style="flex-basis:100%;background:var(--canvas);border-radius:16px;padding:4px 18px">${inner}</div>`;
+  const line = (text) => `<p class="muted" style="font-size:13px;padding:12px 0">${text}</p>`;
+  if (!report) return box(line("Loading…"));
+  const rows = report.joined.map((s) => {
+    const percent = Math.min(100, Math.floor(s.watched_seconds / c.duration_seconds * 100));
+    const here = live && now() - Date.parse(s.last_seen_at) < 45000;
+    const state = percent >= 95 ? "Watched all of it" : here ? "Watching now" : `Last seen at ${timeText(Date.parse(s.last_seen_at))}`;
+    return `
+      <div class="row" style="gap:8px 20px;padding:14px 0;border-bottom:1px solid var(--hairline)">
+        <div style="flex:1 1 180px;min-width:0"><a class="link" href="user.html?id=${s.user_id}" style="font-size:14px;font-weight:500">${esc(s.name)}</a>
+          <p class="muted" style="margin-top:2px;font-size:13px">Joined at ${timeText(Date.parse(s.joined_at))}. ${state}.</p></div>
+        <div style="flex:1 1 180px"><p class="num" style="font-size:13px;margin-bottom:6px">Watched ${percent}% (${countdown(s.watched_seconds)} of ${countdown(c.duration_seconds)})</p>
+          <div class="bar"><span style="width:${percent}%;background:${percent >= 95 ? "var(--ok)" : "var(--brand)"}"></span></div></div>
+        <p class="muted" style="flex:1 1 180px;font-size:13px">${s.papers
+          ? `${s.papers} ${c.subject} paper${s.papers === 1 ? "" : "s"} since this class, average <b style="color:var(--ink)">${s.average}%</b>`
+          : `No ${c.subject} papers since this class`}</p>
+      </div>`;
+  }).join("");
+  const missed = report.missed, names = missed.slice(0, 30).map(esc).join(", ");
+  return box((rows || line("No students joined this class."))
+    + (missed.length ? line(`Did not join (${missed.length}): ${names}${missed.length > 30 ? ", and more" : ""}`) : ""));
+}
+async function loadReport() {
+  if (!open) return;
+  const id = open;
+  const { data, error } = await supabase.rpc("get_live_report", { p_class: id });
+  if (id !== open) return;
+  if (dbError(error, "loading the student report")) { open = null; draw(); return; }
+  report = data;
+  draw();
+}
+
+const filter = document.getElementById("filter");
+filter.replaceChildren(new Option("All classes", ""), ...["physics", "chemistry"].flatMap((s) =>
+  [new Option(titleCase(s), s), ...tutors.filter((t) => t.subject === s).map((t) => new Option(`${titleCase(s)}: ${t.name}`, t.id))]));
+filter.addEventListener("change", () => draw());
+const shown = (c) => !filter.value || filter.value === c.subject || filter.value === c.tutor_id;
+
+let drawn = "";
+function draw() {
+  const order = { play: 0, break: 0, waiting: 0, soon: 1, ended: 2 };
+  const list = rows.filter(shown).map((c) => ({ c, p: phase(c) })).sort((a, b) => order[a.p.name] - order[b.p.name]
+    || (a.p.name === "ended" ? -1 : 1) * (Date.parse(a.c.starts_at) - Date.parse(b.c.starts_at)));
+  const html = list.length ? list.map(({ c, p }) => {
+    const live = p.name === "play" || p.name === "break", over = p.name === "ended";
+    const start = Date.parse(c.starts_at);
+    const canReport = (live || over) && c.video_id;
+    return `
+    <div class="row" data-id="${c.id}" style="padding:16px 24px;gap:12px 16px;border-top:1px solid var(--hairline)">
+      <div style="flex:1 1 260px;min-width:0">
+        <p style="font-size:14px;font-weight:500">${esc(c.title)} <span class="chip" style="margin-left:6px${live ? ";background:var(--brand);color:#fff" : over ? ";background:var(--hairline);color:var(--muted)" : ""}">${STATE[p.name]}</span></p>
+        <p class="muted" style="margin-top:4px;font-size:13px">${esc([dayText(start) + " at " + timeText(start), titleCase(c.subject), tutorName(c),
+          c.break_times.length && `${c.break_times.length} break${c.break_times.length === 1 ? "" : "s"}`, c.allow_speed && "students can change speed"].filter(Boolean).join(", "))}</p>
+        ${live ? `<p class="num" data-progress style="margin-top:4px;font-size:13px;color:var(--brand-text)"></p>`
+          : !over && !c.video_id ? `<p style="margin-top:4px;font-size:13px;color:var(--warn-text)">No video yet. Add one before the class.</p>` : ""}
+      </div>
+      <div class="row">
+        ${live ? `<button class="pill pill-deep" data-do="end">End class</button>` : ""}
+        ${live || over ? "" : c.video_id ? `<button class="pill pill-brand" data-do="start">Start now</button>` : `<button class="pill pill-brand" data-do="video">Add video</button>`}
+        ${canReport ? `<button class="pill pill-soft" data-do="report" aria-expanded="${open === c.id}">Students</button>` : ""}
+        <button class="pill pill-soft" data-do="edit">Edit</button>
+        <button class="pill pill-ghost" data-do="repeat">Repeat next week</button>
+        ${live ? "" : `<button class="pill pill-ghost" data-do="delete" style="color:var(--bad-text)">Delete</button>`}
+      </div>
+      ${canReport && open === c.id ? reportHtml(c, live) : ""}
+    </div>`;
+  }).join("") : `<p class="card-pad muted" style="font-size:14px">${filter.value ? "No classes here." : "No classes yet. Add your first one above."}</p>`;
+  if (html !== drawn) { drawn = html; listEl.innerHTML = html; }
+  list.forEach(({ c, p }) => { const el = listEl.querySelector(`[data-id="${c.id}"] [data-progress]`); if (el) el.textContent = progress(c, p); });
+}
+
+listEl.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-do]");
+  if (!btn) return;
+  const c = rows.find((r) => r.id === btn.closest("[data-id]").dataset.id), what = btn.dataset.do;
+  if (what === "edit" || what === "video") { edit(c, what === "video"); return; }
+  if (what === "report") {
+    open = open === c.id ? null : c.id; report = null;
+    draw(); loadReport();
+    listEl.querySelector(`[data-id="${c.id}"] [data-do="report"]`)?.focus();
+    return;
+  }
+  if (what === "end" && !confirm(`End “${c.title}” now? The video stops for every student.`)) return;
+  if (what === "delete" && !confirm(`Delete “${c.title}” from the timetable? Its student report is deleted too.`)) return;
+  btn.disabled = true;
+  let result;
+  if (what === "start") result = await supabase.rpc("start_live_class", { p_id: c.id });
+  if (what === "end") result = await supabase.rpc("end_live_class", { p_id: c.id });
+  if (what === "delete") result = await supabase.from("live_classes").delete().eq("id", c.id);
+  if (what === "repeat") {
+    // Same day and time next week. The video is left out, because the lesson will be a new one.
+    const d = new Date(c.starts_at);
+    do d.setDate(d.getDate() + 7); while (d.getTime() < now());
+    result = await supabase.from("live_classes").insert({
+      title: c.title, subject: c.subject, tutor_id: c.tutor_id, teacher: c.teacher, starts_at: d.toISOString(), allow_speed: c.allow_speed, created_by: session.user.id,
+    });
+  }
+  btn.disabled = false;
+  if (dbError(result.error, "updating the timetable")) return;
+  toast({ start: "The class has started.", end: "The class has ended.", delete: "Deleted.", repeat: "Added for next week, without a video." }[what], "success");
+  if (what !== "repeat" && editing?.id === c.id) resetForm();
+  announce();
+  load();
+});
+
+async function load() {
+  const [{ data, error }] = await Promise.all([
+    supabase.from("live_classes").select("*").order("starts_at", { ascending: false }).limit(60),
+    fetchClasses(), // corrects this computer's clock
+  ]);
+  if (error) {
+    if (!drawn) listEl.innerHTML = `<p class="card-pad" style="font-size:14px;color:var(--bad-text)">The timetable didn't load. If this is the first time, run supabase/migration-live-classes.sql in Supabase, then reload.</p>`;
+    dbError(error, "loading live classes", { silent: true });
+    return;
+  }
+  rows = data;
+  draw();
+  loadReport();
+}
+resetForm();
+listen(load);
+await load();
+await loadRequest();
+setInterval(draw, 1000);
+setInterval(load, 30000);
+</script><script src="../../js/motion.js"></script>
+</body>
+</html>

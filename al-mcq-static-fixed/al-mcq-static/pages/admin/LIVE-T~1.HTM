@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Admin: Tutors | A/L Master</title>
+<meta name="description" content="A/L Master admin — tutors for live classes. Staff only.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#5a4be1">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://quhtajfhcsuqfrwsxmbg.supabase.co" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'"><noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600&display=swap" rel="stylesheet"></noscript>
+<link rel="stylesheet" href="../../css/styles.css">
+<script src="../../config.js"></script>
+<script src="../../js/consent.js" defer></script>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'light'}catch(e){}</script>
+</head>
+<body>
+<div style="max-width:1000px;margin:0 auto;padding:24px 20px">
+  <div class="row" id="admin-header" style="margin-bottom:24px"></div>
+  <h1 id="admin-title" style="font-size:30px;margin-bottom:20px"></h1>
+  <div class="row" id="tabs" style="margin-bottom:20px"></div>
+
+  <div class="card card-pad">
+    <div class="card-head"><h2 id="form-title">New tutor</h2></div>
+    <form id="tutor-form" style="display:flex;flex-direction:column;gap:14px">
+      <div class="grid g2">
+        <label><span class="field-label">Name</span><input class="field" name="name" maxlength="80" required></label>
+        <label><span class="field-label">Subject</span><select class="field" name="subject"><option value="physics">Physics</option><option value="chemistry">Chemistry</option></select></label>
+      </div>
+      <label><span class="field-label">About (optional, students see this)</span><input class="field" name="about" maxlength="200"></label>
+      <p class="muted" style="font-size:13px">If someone teaches both subjects, add them once for each.</p>
+      <div class="row">
+        <button class="pill pill-brand" id="save">Add tutor</button>
+        <button type="button" class="pill pill-ghost hidden" id="cancel">Cancel</button>
+      </div>
+    </form>
+  </div>
+  <div id="list" class="no-motion"></div>
+</div>
+<script type="module">
+import { requireStaff } from "../../js/auth.js";
+import { supabase } from "../../js/supabase.js";
+import { mountAdminShell } from "../../js/admin-shell.js";
+import { esc, qs, titleCase } from "../../js/format.js";
+import { dbError, toast } from "../../js/db.js";
+import { mountLiveTabs, fetchTutors } from "../../js/live-admin.js";
+
+const session = await requireStaff();
+if (!session) throw new Error("redirecting");
+mountAdminShell("Live classes");
+mountLiveTabs();
+
+const form = document.getElementById("tutor-form"), f = form.elements;
+const listEl = document.getElementById("list");
+let tutors = [], editing = null;
+
+function resetForm() {
+  editing = null;
+  form.reset(); f.subject.disabled = false;
+  document.getElementById("form-title").textContent = "New tutor";
+  document.getElementById("save").textContent = "Add tutor";
+  document.getElementById("cancel").classList.add("hidden");
+}
+document.getElementById("cancel").addEventListener("click", resetForm);
+
+function edit(t) {
+  editing = t;
+  f.name.value = t.name; f.subject.value = t.subject; f.about.value = t.about ?? "";
+  f.subject.disabled = true;                         // their classes are in this subject
+  document.getElementById("form-title").textContent = "Edit tutor";
+  document.getElementById("save").textContent = "Save changes";
+  document.getElementById("cancel").classList.remove("hidden");
+  form.scrollIntoView({ block: "center" });
+  f.name.focus({ preventScroll: true });
+}
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const values = { name: f.name.value.trim(), subject: f.subject.value, about: f.about.value.trim() || null };
+  if (!values.name) { f.name.focus(); return; }
+  const btn = document.getElementById("save"); btn.disabled = true;
+  const { error } = editing
+    ? await supabase.from("tutors").update(values).eq("id", editing.id)
+    : await supabase.from("tutors").insert(values);
+  btn.disabled = false;
+  if (error?.code === "23505") { toast(`${values.name} is already a ${values.subject} tutor.`, "error"); f.name.focus(); return; }
+  if (dbError(error, "saving the tutor")) return;
+  toast("Saved.", "success");
+  resetForm(); load();
+});
+
+async function load() {
+  tutors = await fetchTutors();
+  listEl.innerHTML = ["physics", "chemistry"].map((s) => {
+    const mine = tutors.filter((t) => t.subject === s);
+    return `
+    <div class="card" style="margin-top:16px">
+      <div class="card-pad" style="padding-bottom:0"><div class="card-head"><h2>${titleCase(s)}</h2></div></div>
+      ${mine.map((t) => `
+        <div class="row" data-id="${t.id}" style="padding:16px 24px;gap:12px 16px;border-top:1px solid var(--hairline)">
+          <div style="flex:1 1 240px;min-width:0"><p style="font-size:14px;font-weight:500">${esc(t.name)}${t.is_active ? "" : ` <span class="chip" style="margin-left:6px;background:var(--hairline);color:var(--muted)">Hidden</span>`}</p>
+            ${t.about ? `<p class="muted" style="margin-top:4px;font-size:13px">${esc(t.about)}</p>` : ""}</div>
+          <div class="row">
+            <button class="pill pill-soft" data-do="edit">Edit</button>
+            <button class="pill pill-ghost" data-do="toggle">${t.is_active ? "Hide" : "Show"}</button>
+            <button class="pill pill-ghost" data-do="delete" style="color:var(--bad-text)">Delete</button>
+          </div>
+        </div>`).join("") || `<p class="card-pad muted" style="font-size:14px">No ${s} tutors yet.</p>`}
+    </div>`;
+  }).join("");
+}
+listEl.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-do]");
+  if (!btn) return;
+  const t = tutors.find((x) => x.id === btn.closest("[data-id]").dataset.id);
+  if (btn.dataset.do === "edit") return edit(t);
+  if (btn.dataset.do === "delete" && !confirm(`Delete ${t.name}? Their classes stay in the timetable without a tutor name. To keep the name, use Hide.`)) return;
+  btn.disabled = true;
+  const { error } = btn.dataset.do === "delete"
+    ? await supabase.from("tutors").delete().eq("id", t.id)
+    : await supabase.from("tutors").update({ is_active: !t.is_active }).eq("id", t.id);
+  btn.disabled = false;
+  if (dbError(error, "updating the tutor")) return;
+  if (editing?.id === t.id) resetForm();
+  load();
+});
+
+// From "Add this tutor" on a request.
+if (qs("name")) {
+  f.name.value = qs("name").slice(0, 80);
+  if (["physics", "chemistry"].includes(qs("subject"))) f.subject.value = qs("subject");
+  history.replaceState(null, "", "live-tutors.html");
+}
+load();
+</script><script src="../../js/motion.js"></script>
+</body>
+</html>
