@@ -17,7 +17,7 @@ const NAV = [
 
 export function mountAdminShell(title, actionHtml = "") {
   const path = location.pathname.split("/").pop();
-  const section = path.startsWith("live-") ? "live.html" : path; // Requests and Tutors belong to Live classes
+  const section = path.startsWith("live-") ? "live.html" : path === "pdf-paper.html" ? "papers.html" : path; // these pages belong to a page in the menu
   const isHome = path === "index.html" || path === "";
   document.getElementById("admin-header").innerHTML = `
     ${isHome ? "" : `<button type="button" id="admin-back" class="back-btn" aria-label="Back" title="Back">${ICON_BACK}</button>`}
