@@ -120,7 +120,7 @@ import { dbError } from "../../js/db.js";
 
 const session = await requireStaff();
 if (!session) throw new Error("redirecting");
-mountAdminShell("Papers");
+mountAdminShell("Papers", `<a href="pdf-paper.html" class="pill pill-brand">Make a paper from a PDF</a>`);
 
 const $ = (id) => document.getElementById(id);
 const escAttr = (s) => esc(s).replace(/"/g, "&quot;");
