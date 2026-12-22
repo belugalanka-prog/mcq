@@ -1,0 +1,582 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Admin: Paper from PDF | A/L Master</title>
+<meta name="description" content="A/L Master admin — make a paper from a PDF. Staff only.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#5a4be1">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://quhtajfhcsuqfrwsxmbg.supabase.co" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'"><noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600&display=swap" rel="stylesheet"></noscript>
+<link rel="stylesheet" href="../../css/styles.css">
+<script src="../../config.js"></script>
+<script src="../../js/consent.js" defer></script>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'light'}catch(e){}</script>
+<style>
+  .pdf-page{position:relative;margin:0 auto 20px;max-width:860px;background:#fff;border:1px solid var(--hairline)}
+  .pdf-page canvas{display:block;width:100%}
+  .pdf-page.adding{cursor:crosshair}
+  .pdf-page.adding .cut{pointer-events:none}
+  .cut{position:absolute;border:2px solid #5a4be1;background:rgba(90,75,225,.05)}
+  .cut:focus{outline:none}
+  .cut.more{border-style:dashed}
+  .cut.note{border-color:#b45309;background:rgba(180,83,9,.07)}
+  .cut.focus{background:rgba(90,75,225,.16)}
+  .cut-bar{position:absolute;right:0;top:0;display:flex;gap:4px;padding:4px;background:#efedfd;border-bottom-left-radius:10px;opacity:.94;color:#221c4d}
+  .cut-bar input,.cut-bar select,.cut-bar button{height:30px;border:1px solid #cfcaf3;border-radius:8px;background:#fff;color:#221c4d;font-size:13px;padding:0 6px}
+  .cut-bar input{width:46px}
+  .cut-edge{position:absolute;left:0;right:0;height:14px;cursor:ns-resize;touch-action:none;background:none;border:0;padding:0}
+  .cut-edge::after{content:"";position:absolute;left:50%;top:4px;width:54px;height:6px;margin-left:-27px;border-radius:6px;background:#5a4be1}
+  .cut-edge.top{top:-8px}.cut-edge.bottom{bottom:-8px}
+  /* On a phone only the number shows, so the question can be read. Tap the number for the rest. */
+  @media (max-width:640px){.cut:not(:focus-within) select,.cut:not(:focus-within) [data-remove]{display:none}.cut-bar{padding:2px}.cut-bar input,.cut-bar select,.cut-bar button{height:28px}}
+  .q-item{border-top:1px solid var(--hairline);padding:16px 24px}
+  .q-item img{display:block;width:100%;max-width:760px;margin-top:12px;border:1px solid var(--hairline);border-radius:12px;background:#fff}
+  .q-ans{width:36px;height:36px;border-radius:11px;font-size:13px;font-weight:600;border:1px solid var(--hairline);background:var(--surface);color:var(--muted)}
+  .q-ans[aria-pressed=true]{background:var(--brand);border-color:var(--brand);color:#fff}
+</style>
+</head>
+<body>
+<div style="max-width:1000px;margin:0 auto;padding:24px 20px">
+  <div class="row" id="admin-header" style="margin-bottom:24px"></div>
+  <h1 id="admin-title" style="font-size:30px;margin-bottom:20px"></h1>
+
+  <div class="card card-pad">
+    <div class="card-head"><h2>Choose the PDF</h2></div>
+    <form id="form" style="display:flex;flex-direction:column;gap:14px">
+      <div class="grid g2">
+        <label id="paper-label"><span class="field-label">Question paper</span><input class="field" type="file" name="paper" accept="application/pdf,.pdf"></label>
+        <label><span class="field-label">Marking PDF, with answers and worked answers (optional)</span><input class="field" type="file" name="answers" accept="application/pdf,.pdf"></label>
+      </div>
+      <p id="read-msg" class="form-msg" role="status"></p>
+      <p id="marking-msg" class="form-msg" role="status"></p>
+      <div class="row hidden" id="page-range">
+        <label><span class="field-label">MCQ starts on page</span><input class="field" type="number" name="from" min="1" value="1" style="width:110px"></label>
+        <label><span class="field-label">MCQ ends on page</span><input class="field" type="number" name="to" min="1" value="1" style="width:110px"></label>
+        <button type="button" class="pill pill-soft" id="reread" style="align-self:flex-end">Read these pages</button>
+      </div>
+      <div id="details" style="display:flex;flex-direction:column;gap:14px">
+      <label><span class="field-label">Paper title</span><input class="field" name="title" maxlength="140" required></label>
+      <div class="grid g3">
+        <label><span class="field-label">Subject</span><select class="field" name="subject"><option value="physics">Physics</option><option value="chemistry">Chemistry</option></select></label>
+        <label><span class="field-label">Kind</span><select class="field" name="paper_type"><option value="teacher">Teacher paper</option><option value="past">Past paper</option><option value="topic">Topic paper</option><option value="model">Model paper</option><option value="special">Special MCQ</option></select></label>
+        <label><span class="field-label">Group (sir or series name)</span><input class="field" name="group_name" list="group-list"></label>
+      </div>
+      <datalist id="group-list"></datalist>
+      <div class="grid g3">
+        <label><span class="field-label">Year</span><input class="field" type="number" name="year"></label>
+        <label><span class="field-label">Minutes</span><input class="field" type="number" name="minutes" min="1" value="120" required></label>
+      </div>
+      </div>
+    </form>
+  </div>
+
+  <div id="work" class="hidden no-motion">
+    <div class="card" style="margin-top:16px">
+      <div class="card-pad">
+        <div class="card-head"><h2>Check the pictures</h2></div>
+        <div class="row hidden" id="sets" style="margin-bottom:14px" role="group" aria-label="Which pictures to check">
+          <button type="button" class="pill" data-set="paper">Questions</button>
+          <button type="button" class="pill" data-set="marking">Worked answers</button>
+        </div>
+        <div id="summary" style="font-size:14px;line-height:1.7"></div>
+        <div class="row" style="margin-top:14px">
+          <button type="button" class="pill pill-brand" id="save">Save paper</button>
+          <button type="button" class="pill pill-soft" id="to-pictures">Pictures</button>
+          <button type="button" class="pill pill-ghost" id="to-pages">Change the cuts</button>
+        </div>
+        <div id="save-msg" role="status" style="margin-top:12px;font-size:14px"></div>
+      </div>
+      <div id="pictures"></div>
+    </div>
+    <div id="pages" class="hidden no-motion" style="margin-top:16px">
+      <div class="card card-pad" style="position:sticky;top:8px;z-index:5;margin-bottom:16px">
+        <div class="row">
+          <button type="button" class="pill pill-soft" id="add" aria-pressed="false">Add questions</button>
+          <button type="button" class="pill pill-ghost" id="undo" disabled>Undo</button>
+          <p class="muted" id="page-help" style="font-size:13px;flex:1 1 260px"></p>
+        </div>
+      </div>
+      <div id="page-list"></div>
+    </div>
+  </div>
+</div>
+<script type="module">
+import { requireStaff } from "../../js/auth.js";
+import { supabase } from "../../js/supabase.js";
+import { mountAdminShell } from "../../js/admin-shell.js";
+import { CHOICES, esc, qs } from "../../js/format.js";
+import { dbError, toast } from "../../js/db.js";
+import { pool, uploadQuestionImages, saveQuestionRows, toWebp } from "../../js/upload.js";
+import { findNumbers, findAnswers, guessNumbers, makeBoxes, makeAnswerBoxes, sortBoxes } from "../../js/pdf-questions.js?v=3";
+import { openPdf, readText, drawPage, cutPicture, toFile } from "../../js/pdf-paper.js?v=3";
+
+const session = await requireStaff();
+if (!session) throw new Error("redirecting");
+
+// With ?paper=id this page adds worked answers to a paper that is already on the site.
+let existing = null, had = new Map();
+if (qs("paper")) {
+  const [{ data: paper, error }, { data: rows, error: rowsError }] = await Promise.all([
+    supabase.from("papers").select("*").eq("id", qs("paper")).single(),
+    supabase.from("questions").select("question_number,correct_answers").eq("paper_id", qs("paper")),
+  ]);
+  if (dbError(error ?? rowsError, "loading the paper") || !paper) throw new Error("not found");
+  existing = paper; had = new Map(rows.map((q) => [q.question_number, q.correct_answers ?? []]));
+}
+mountAdminShell(existing ? `Marking for ${existing.title}` : "Paper from PDF", existing
+  ? `<a href="questions.html?paper=${existing.id}" class="pill pill-ghost">Back to questions</a>` : `<a href="papers.html" class="pill pill-ghost">All papers</a>`);
+
+const $ = (id) => document.getElementById(id);
+const show = (id, on) => $(id).classList.toggle("hidden", !on);
+const f = $("form").elements;
+$("form").addEventListener("submit", (e) => e.preventDefault());
+
+// What is known about each PDF. S is the one on screen.
+const empty = () => ({ pdf: null, pages: [], boxes: [], history: [], scanned: false, edited: false, job: 0 });
+const sets = { paper: empty(), marking: empty() };
+let job = 0, S = existing ? sets.marking : sets.paper, saved = existing;
+let answers = new Map([...had].filter(([, a]) => a.length === 1).map(([n, [a]]) => [n, a])), keyFrom = "";
+if (existing) {
+  show("paper-label", false); show("details", false);
+  document.querySelector("#form .field-label:not(#paper-label *)").textContent = "Marking PDF, with answers and worked answers";
+  document.querySelector(".card-head h2").textContent = "Choose the marking PDF";
+  $("save").textContent = "Save";
+}
+const saveLabel = $("save").textContent;
+
+supabase.from("papers").select("group_name").then(({ data, error }) => {
+  if (dbError(error, "loading groups", { silent: true })) return;
+  $("group-list").replaceChildren(...[...new Set(data.map((p) => p.group_name).filter(Boolean))].sort().map((g) => new Option(g, g)));
+});
+
+const say = (text, type = "") => { $("read-msg").className = `form-msg ${type}`; $("read-msg").textContent = text; };
+/** A/L Chemistry papers give new instructions before questions 31 and 41. */
+const notes = () => (f.subject.value === "chemistry" ? [31, 41] : []);
+
+/* ---------- reading ---------- */
+f.paper.addEventListener("change", async () => {
+  const file = f.paper.files[0];
+  if (!file || !confirmLoss(sets.paper)) return;
+  const mine = ++job;
+  use("paper"); S.pdf?.destroy(); Object.assign(S, empty()); saved = null;
+  if (!f.answers.files[0]) { answers = new Map(); keyFrom = ""; }
+  show("work", false); show("page-range", false); $("save-msg").textContent = "";
+  say("Opening the PDF…");
+  try {
+    const S = sets.paper; // the marking can come on screen while this is read
+    const opened = await openPdf(file);
+    if (mine !== job) return;
+    S.pdf = opened;
+    S.pages = await readText(S.pdf);
+    if (mine !== job) return;
+    const name = file.name.replace(/\.pdf$/i, "").replace(/[_\s]+/g, " ").trim(), words = `${name} ${S.pages[0].runs.map((r) => r.s).join(" ")}`;
+    f.title.value = name.slice(0, 140);
+    f.year.value = words.match(/\b20\d{2}\b/)?.[0] ?? new Date().getFullYear();
+    if (/chemistry/i.test(words)) f.subject.value = "chemistry"; else if (/physics/i.test(words)) f.subject.value = "physics";
+    const numbers = findNumbers(S.pages);
+    S.scanned = !numbers.length;
+    f.from.max = f.to.max = S.pdf.numPages;
+    f.from.value = 1; f.to.value = Math.min(S.pdf.numPages, 12);
+    show("page-range", S.scanned);
+    if (!answers.size) {
+      const own = findAnswers(S.pages);
+      if (numbers.length && own.size >= numbers.length * 0.8) { answers = own; keyFrom = "the question paper"; }
+    }
+    await cut(mine, numbers);
+  } catch (e) {
+    if (mine !== job) return;
+    console.error("[reading the PDF]", e);
+    say(e?.name === "PasswordException" ? "This PDF has a password. Save a copy without the password, then choose it again."
+      : e?.name === "InvalidPDFException" ? "This file isn't a PDF that can be opened. Choose another one."
+      : "The PDF couldn't be read. Check your connection and choose it again.", "err");
+  }
+});
+
+async function cut(mine, numbers = findNumbers(sets.paper.pages)) {
+  const S = sets.paper;
+  let first, last;
+  if (S.scanned) {
+    first = Math.max(1, Number(f.from.value) || 1) - 1; last = Math.min(S.pdf.numPages, Number(f.to.value) || 1) - 1;
+    if (last < first) { say("The last page must come after the first page.", "err"); return; }
+  } else { first = numbers[0].page; last = numbers.at(-1).page; }
+  S.pages.forEach((p, i) => { if (i < first || i > last) { p.canvas = null; p.ink = null; } });
+  for (let i = first; i <= last; i++) {
+    say(`Reading page ${i - first + 1} of ${last - first + 1}…`);
+    await drawPage(S.pdf, S.pages, i);
+    if (mine !== job) return;
+  }
+  if (S.scanned) numbers = guessNumbers(S.pages.map((p) => (p.ink ? { ...p, runs: [] } : { ...p, runs: [], ink: { bands: () => [] } })));
+  S.boxes = makeBoxes(S.scanned ? S.pages.map((p) => ({ ...p, runs: [] })) : S.pages, numbers, notes());
+  S.edited = false; S.history = [];
+  say(!S.boxes.length ? "This PDF is a scan and the questions couldn't be found in it. Click just above each question on the pages below."
+    : S.scanned ? "This PDF is a scan, so the cuts are a guess. Check every question." : "The PDF is ready.", S.scanned ? "" : "ok");
+  use("paper", S.boxes.length ? "pictures" : "pages");
+  if (!S.boxes.length) setAdding(true);
+}
+$("reread").addEventListener("click", () => { if (confirmLoss(sets.paper)) cut(++job); });
+f.subject.addEventListener("change", () => {
+  const S = sets.paper;
+  if (!S.pdf || !S.boxes.length || S.scanned) return;
+  if (S.edited) { toast("Your cuts were kept. Check the instructions before questions 31 and 41.", "info"); return; }
+  S.boxes = makeBoxes(S.pages, findNumbers(S.pages), notes()); draw();
+});
+const confirmLoss = (set) => !set.edited || confirm("Your changes to the cuts will be lost. Continue?");
+
+const tell = (text, type = "") => { $("marking-msg").className = `form-msg ${type}`; $("marking-msg").textContent = text; };
+/** The answer list, and then the worked answers on the pages after it. */
+f.answers.addEventListener("change", async () => {
+  const file = f.answers.files[0], M = sets.marking;
+  if (!file || !confirmLoss(M)) return;
+  M.pdf?.destroy(); Object.assign(M, empty(), { job: M.job + 1 });
+  const mine = M.job;
+  if (S === M) { show("work", false); $("save-msg").textContent = ""; }
+  tell("Opening the marking…");
+  try {
+    M.pdf = await openPdf(file); M.pages = await readText(M.pdf);
+    if (mine !== M.job) return;
+    const keyPage = M.pages.findIndex((p) => findAnswers([p]).size), key = keyPage < 0 ? new Map() : findAnswers([M.pages[keyPage]]);
+    if (key.size) { answers = existing ? new Map([...answers, ...key]) : key; keyFrom = "the marking PDF"; if (sets.paper.boxes.length) draw(); }
+    const total = had.size || problems(sets.paper).count || key.size || 50;
+    let marks = 0, blank = 0;
+    for (let i = keyPage + 1; i < M.pages.length && marks < total && i < 80; i++) {
+      tell(`Reading page ${i + 1} of the marking… ${marks ? `${marks} worked answers so far.` : ""}`);
+      await drawPage(M.pdf, M.pages, i, true);
+      if (mine !== M.job) return;
+      marks += M.pages[i].ends.length; blank = M.pages[i].ends.length ? 0 : blank + 1;
+      if (blank >= (marks ? 8 : 30)) break; // the MCQ part is over, or these pages have no green marks
+    }
+    M.boxes = makeAnswerBoxes(M.pages, total);
+    const read = M.pages.some((p) => p.canvas), list = key.size ? `${key.size} answers found.` : "No typed answer list was found.";
+    tell(M.boxes.length ? `${list} ${problems(M).count} worked answers found.`
+      : read ? `${list} The worked answers couldn't be cut, because no green answer marks were found. You can cut them yourself under Worked answers.` : list, key.size || M.boxes.length ? "ok" : "");
+    if (existing && (read || key.size)) { use("marking", M.boxes.length || !read ? "pictures" : "pages"); if (read && !M.boxes.length) setAdding(true); }
+    else showSets();
+  } catch (e) {
+    if (mine !== M.job) return;
+    console.error("[reading the marking]", e);
+    tell(e?.name === "PasswordException" ? "The marking has a password. Save a copy without the password, then choose it again."
+      : "The marking couldn't be read. Check your connection and choose it again.", "err");
+  }
+});
+
+/** Puts the paper or its marking on screen. */
+function use(name, how = showing) { S = sets[name]; showSets(); show("work", true); view(how); }
+function showSets() {
+  show("sets", !existing && sets.marking.pages.some((p) => p.canvas) && sets.paper.pages.length > 0);
+  $("sets").querySelectorAll("[data-set]").forEach((b) => { const on = sets[b.dataset.set] === S; b.className = `pill ${on ? "pill-soft" : "pill-ghost"}`; b.setAttribute("aria-pressed", String(on)); });
+}
+$("sets").addEventListener("click", (e) => { const b = e.target.closest("[data-set]"); if (b) use(b.dataset.set, "pictures"); });
+const marking = () => S === sets.marking;
+const word = () => (marking() ? "worked answer" : "question");
+
+/* ---------- what is on screen ---------- */
+const groups = (set = S) => { // [{ n, kind: "question" | "note", S.boxes }] in the order students see them
+  const out = new Map();
+  for (const b of set.boxes) {
+    const note = b.kind === "note", key = `${note ? "note" : "question"}|${b.n}`;
+    if (!out.has(key)) out.set(key, { n: b.n, note, boxes: [] });
+    out.get(key).boxes.push(b);
+  }
+  return [...out.values()].sort((a, b) => a.n - b.n || b.note - a.note);
+};
+function problems(set = S) {
+  const starts = set.boxes.filter((b) => b.kind === "question").map((b) => b.n), max = Math.max(0, ...starts);
+  const missing = Array.from({ length: max }, (_, i) => i + 1).filter((n) => !starts.includes(n));
+  const twice = [...new Set(starts.filter((n, i) => starts.indexOf(n) !== i))];
+  const lost = [...new Set(set.boxes.filter((b) => b.kind !== "question" && !starts.includes(b.n)).map((b) => b.n))];
+  return { count: new Set(starts).size, max, missing, twice, lost };
+}
+const unanswered = (set = S) => [...new Set(set.boxes.filter((b) => b.kind === "question").map((b) => b.n))].filter((n) => !answers.has(n)).sort((a, b) => a - b);
+const listed = (ns) => ns.slice(0, 15).join(", ") + (ns.length > 15 ? " and more" : "");
+
+const asked = () => had.size || problems(sets.paper).count || problems(sets.marking).count;
+function drawSummary() {
+  const { count, missing, twice, lost } = problems(), none = unanswered(), line = (t, bad) => `<p${bad ? ` style="color:var(--bad-text)"` : ""}>${t}</p>`;
+  $("summary").innerHTML = line(`<b>${count} ${word()}${count === 1 ? "" : "s"}</b> found.${count && none.length < count ? ` ${count - none.length} have an answer${keyFrom ? `, read from ${keyFrom}` : ""}.` : ""}`)
+    + (missing.length ? line(`Missing: ${listed(missing)}. Use “Change the cuts” to add ${missing.length === 1 ? "it" : "them"}.`, true) : "")
+    + (twice.length ? line(`Used twice: ${listed(twice)}. Change one of the numbers.`, true) : "")
+    + (lost.length ? line(`These extra parts have no beginning: ${listed(lost)}.`, true) : "")
+    + (none.length ? line(none.length === count ? "No answers yet. Choose the marking PDF above, or press the right answer on each question." : `No answer yet: ${listed(none)}.`) : "")
+    + (marking() && count && count !== asked() ? line(`This paper has ${asked()} questions, so a cut may be wrong. Check that the numbers match.`, true) : "")
+    + line(marking() ? "Check that each picture has the right number. The answer written at its end should match the answer shown." : "Look through the pictures before you save.");
+  $("save").disabled = !count && !(existing && keyFrom);
+}
+
+let urls = [], drawing = 0;
+async function drawPictures() {
+  const mine = ++drawing, set = S, list = groups();
+  $("pictures").innerHTML = list.map((g, i) => `
+    <div class="q-item" data-i="${i}">
+      <div class="row">
+        <span class="chip num">${g.note ? `Instructions before question ${g.n}` : g.n}</span>
+        ${g.note ? "" : `<div class="row" style="gap:6px" role="group" aria-label="Answer to question ${g.n}">${CHOICES.map((c, k) =>
+          `<button type="button" class="q-ans num" data-n="${g.n}" data-answer="${c}" aria-pressed="${answers.get(g.n) === c}">${k + 1}</button>`).join("")}</div>`}
+        <button type="button" class="pill pill-ghost" data-fix style="margin-left:auto">Change the cut</button>
+      </div>
+      <img alt="${g.note ? `Instructions before question ${g.n}` : `${marking() ? "Worked answer" : "Question"} ${g.n}`}">
+    </div>`).join("");
+  const imgs = [...$("pictures").querySelectorAll("img")], old = urls;
+  urls = [];
+  for (const [i, g] of list.entries()) {
+    const blob = await new Promise((r) => cutPicture(set.pages, g.boxes).toBlob(r, "image/webp", 0.8));
+    if (mine !== drawing) return;
+    const url = URL.createObjectURL(blob);
+    urls.push(url); imgs[i].src = url;
+  }
+  old.forEach((u) => URL.revokeObjectURL(u));
+}
+$("pictures").addEventListener("click", (e) => {
+  const a = e.target.closest("[data-answer]");
+  if (a) {
+    const n = Number(a.dataset.n), c = a.dataset.answer;
+    if (answers.get(n) === c) answers.delete(n); else answers.set(n, c);
+    a.parentElement.querySelectorAll("[data-answer]").forEach((b) => b.setAttribute("aria-pressed", String(answers.get(n) === b.dataset.answer)));
+    drawSummary();
+    return;
+  }
+  const fix = e.target.closest("[data-fix]");
+  if (!fix) return;
+  const box = groups()[fix.closest("[data-i]").dataset.i].boxes[0];
+  view("pages");
+  const el = document.querySelector(`[data-box="${S.boxes.indexOf(box)}"]`);
+  el.classList.add("focus"); el.scrollIntoView({ block: "center" });
+});
+
+const kinds = () => (marking() ? [["question", "Worked answer"], ["more", "Rest of answer"]] : [["question", "Question"], ["more", "Rest of question"], ["note", "Instructions before"]]);
+function drawPages() {
+  sortBoxes(S.boxes);
+  const list = $("page-list");
+  S.pages.forEach((p, i) => {
+    let el = list.querySelector(`[data-page="${i}"]`);
+    if (!p.canvas) { el?.remove(); return; }
+    if (!el || el.firstChild !== p.canvas) {
+      el?.remove();
+      el = document.createElement("div"); el.className = "pdf-page"; el.dataset.page = i; el.append(p.canvas);
+      const next = [...list.children].find((c) => Number(c.dataset.page) > i);
+      list.insertBefore(el, next ?? null);
+    }
+    el.classList.toggle("adding", adding);
+    el.querySelectorAll(".cut").forEach((c) => c.remove());
+    S.boxes.forEach((b, k) => { if (b.page === i) el.insertAdjacentHTML("beforeend", `
+      <div class="cut ${b.kind}" tabindex="-1" data-box="${k}" style="left:${b.x0 / p.width * 100}%;width:${(b.x1 - b.x0) / p.width * 100}%;top:${b.y0 / p.height * 100}%;height:${(b.y1 - b.y0) / p.height * 100}%">
+        <button type="button" class="cut-edge top" data-edge="y0" aria-label="Top of question ${b.n}. Use the up and down arrow keys."></button>
+        <button type="button" class="cut-edge bottom" data-edge="y1" aria-label="Bottom of question ${b.n}. Use the up and down arrow keys."></button>
+        <div class="cut-bar">
+          <select data-kind aria-label="What this part is">${kinds().map(([v, l]) => `<option value="${v}"${v === b.kind ? " selected" : ""}>${l}</option>`).join("")}</select>
+          <input data-number type="number" min="1" max="200" value="${b.n}" aria-label="Question number">
+          <button type="button" data-remove>Remove</button>
+        </div>
+      </div>`); });
+  });
+  [...list.children].forEach((c) => { if (!S.pages[c.dataset.page]?.canvas) c.remove(); });
+}
+
+let showing = "pictures", adding = false;
+function view(name) {
+  showing = name;
+  show("pictures", name === "pictures"); show("pages", name === "pages");
+  $("to-pictures").className = `pill ${name === "pictures" ? "pill-soft" : "pill-ghost"}`;
+  $("to-pages").className = `pill ${name === "pages" ? "pill-soft" : "pill-ghost"}`;
+  setAdding(name === "pages" && adding, true);
+  draw();
+}
+function draw() { $("undo").disabled = !S.history.length; if (!S.pages.length) return; drawSummary(); if (showing === "pictures") drawPictures(); else drawPages(); }
+$("to-pictures").addEventListener("click", () => view("pictures"));
+$("to-pages").addEventListener("click", () => view("pages"));
+
+/* ---------- changing the cuts ---------- */
+function setAdding(on, quiet) {
+  adding = on;
+  $("add").setAttribute("aria-pressed", String(on));
+  $("add").className = `pill ${on ? "pill-brand" : "pill-soft"}`;
+  $("add").textContent = on ? "Stop adding" : `Add ${word()}s`;
+  $("page-help").textContent = on ? `Click just above each ${word()} on the page, from the first to the last. Numbers are added for you.`
+    : `Drag the top or bottom edge of a box to change it. To add a missing ${word()}, press Add ${word()}s.`;
+  document.querySelectorAll(".pdf-page").forEach((p) => p.classList.toggle("adding", on));
+  if (!quiet) drawPages();
+}
+$("add").addEventListener("click", () => setAdding(!adding));
+function change(fn) {
+  S.history.push(S.boxes.map((b) => ({ ...b }))); if (S.history.length > 60) S.history.shift();
+  fn(); S.edited = true; $("undo").disabled = false;
+  drawSummary(); drawPages();
+}
+$("undo").addEventListener("click", () => {
+  if (!S.history.length) return;
+  S.boxes = S.history.pop(); $("undo").disabled = !S.history.length;
+  drawSummary(); drawPages();
+});
+
+/** A new question starts at this height. It takes the rest of the box it falls in, or the space down to the next box. */
+function addAt(page, x, y) {
+  const p = S.pages[page], here = S.boxes.filter((b) => b.page === page && x >= b.x0 - 5 && x <= b.x1 + 5).sort((a, b) => a.y0 - b.y0);
+  const inside = here.find((b) => y > b.y0 + 6 && y < b.y1 - 6), below = here.find((b) => b.y0 >= y - 6);
+  const same = here[0] ?? S.boxes.find((b) => b.page === page);
+  const box = { page, kind: "question", x0: same?.x0 ?? p.ink.left, x1: same?.x1 ?? p.ink.right, y0: y, y1: inside ? inside.y1 : below ? below.y0 : p.ink.bottom };
+  if (box.y1 - box.y0 < 8) return;
+  const earlier = marking() && !here.length && S.boxes.filter((b) => b.page < page && b.kind !== "note").at(-1), top = p.height * 0.1;
+  change(() => {
+    // A worked answer often runs onto the next page: what is above the first click there belongs to it.
+    if (earlier && y - top > 12 && p.ink.bands(box.x0, box.x1, top, y).length) S.boxes.push({ ...box, kind: "more", n: earlier.n, y0: top, y1: y });
+    if (inside) inside.y1 = y;
+    S.boxes.push(box); sortBoxes(S.boxes);
+    const before = S.boxes.slice(0, S.boxes.indexOf(box)).filter((b) => b.kind !== "note").at(-1);
+    box.n = (before?.n ?? 0) + 1;
+    // Later numbers move up by one, but only as far as the first free number.
+    let n = box.n;
+    const after = S.boxes.slice(S.boxes.indexOf(box) + 1);
+    while (after.some((b) => b.kind === "question" && b.n === n)) n++;
+    after.forEach((b) => { if (b.n >= box.n && b.n < n) b.n++; });
+  });
+}
+
+$("page-list").addEventListener("click", (e) => {
+  const el = e.target.closest(".pdf-page");
+  const remove = e.target.closest("[data-remove]");
+  if (remove) { const k = Number(remove.closest("[data-box]").dataset.box); change(() => S.boxes.splice(k, 1)); return; }
+  if (!adding || !el) return;
+  const r = el.querySelector("canvas").getBoundingClientRect(), p = S.pages[el.dataset.page];
+  addAt(Number(el.dataset.page), (e.clientX - r.left) / r.width * p.width, (e.clientY - r.top) / r.height * p.height);
+});
+$("page-list").addEventListener("change", (e) => {
+  const holder = e.target.closest("[data-box]"); if (!holder) return;
+  const b = S.boxes[holder.dataset.box];
+  if (e.target.matches("[data-kind]")) change(() => {
+    const was = b.kind; b.kind = e.target.value;
+    if (was === "question" && b.kind === "more" && b.n > 1) b.n--;
+  });
+  else if (e.target.matches("[data-number]")) {
+    const n = Math.round(Number(e.target.value));
+    if (n >= 1 && n <= 200) change(() => { b.n = n; }); else e.target.value = b.n;
+  }
+});
+const limit = (b, edge, y) => { const p = S.pages[b.page]; return edge === "y0" ? Math.min(b.y1 - 8, Math.max(0, y)) : Math.max(b.y0 + 8, Math.min(p.height, y)); };
+$("page-list").addEventListener("pointerdown", (e) => {
+  const edge = e.target.closest("[data-edge]"); if (!edge) return;
+  e.preventDefault(); edge.focus();
+  const holder = edge.closest("[data-box]"), b = S.boxes[holder.dataset.box], p = S.pages[b.page], before = S.boxes.map((x) => ({ ...x }));
+  const r = holder.closest(".pdf-page").querySelector("canvas").getBoundingClientRect(), key = edge.dataset.edge, startY = e.clientY, startAt = b[key];
+  edge.setPointerCapture(e.pointerId);
+  const move = (m) => {
+    b[key] = limit(b, key, startAt + (m.clientY - startY) / r.height * p.height);
+    holder.style.top = `${b.y0 / p.height * 100}%`; holder.style.height = `${(b.y1 - b.y0) / p.height * 100}%`;
+  };
+  const end = () => {
+    edge.removeEventListener("pointermove", move);
+    if (b[key] !== startAt) { S.history.push(before); S.edited = true; $("undo").disabled = false; }
+  };
+  edge.addEventListener("pointermove", move);
+  edge.addEventListener("pointerup", end, { once: true }); edge.addEventListener("pointercancel", end, { once: true });
+});
+$("page-list").addEventListener("keydown", (e) => {
+  const edge = e.target.closest("[data-edge]"); if (!edge || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
+  e.preventDefault();
+  const k = edge.closest("[data-box]").dataset.box, b = S.boxes[k], key = edge.dataset.edge, step = (e.shiftKey ? 10 : 2) * (e.key === "ArrowUp" ? -1 : 1);
+  change(() => { b[key] = limit(b, key, b[key] + step); });
+  const again = S.boxes.indexOf(b);
+  document.querySelector(`[data-box="${again}"] [data-edge="${key}"]`)?.focus({ preventScroll: true });
+});
+window.addEventListener("beforeunload", (e) => { if (sets.paper.edited || sets.marking.edited) e.preventDefault(); });
+
+/* ---------- saving ---------- */
+const status = (html, bad) => { $("save-msg").innerHTML = `<p${bad ? ` style="color:var(--bad-text)"` : ""}>${html}</p>`; };
+$("save").addEventListener("click", async () => {
+  const Q = sets.paper, M = sets.marking;
+  const title = f.title.value.trim(), group_name = f.group_name.value.trim() || null, subject = f.subject.value, minutes = Math.round(Number(f.minutes.value));
+  if (!existing) {
+    if (!title) { toast("Type a title for the paper.", "error"); f.title.focus(); return; }
+    if (!(minutes > 0)) { toast("Type how many minutes the paper takes.", "error"); f.minutes.focus(); return; }
+  }
+  for (const [name, set] of Object.entries(sets)) {
+    const p = problems(set);
+    if (p.twice.length || p.lost.length) { use(name); toast("Fix the numbers shown in red first.", "error"); $("summary").scrollIntoView({ block: "center" }); return; }
+  }
+  const { max, missing } = problems(Q);
+  if (missing.length && !confirm(`Questions ${listed(missing)} are missing. Save the paper without them?`)) return;
+  const differ = [...had].filter(([n, a]) => a.length && answers.has(n) && a.join() !== answers.get(n) && (a.length === 1 || keyFrom)).map(([n]) => n).sort((a, b) => a - b);
+  if (differ.length && !confirm(`The answer changes for question ${listed(differ)}. Use the new answers?`)) return;
+
+  const btn = $("save"); btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    status("Preparing…");
+    let paper = saved;
+    if (!paper) {
+      const { data, error } = await supabase.from("papers").select("*").eq("title", title).eq("subject", subject);
+      if (error) throw error;
+      paper = data.find((p) => (p.group_name ?? null) === group_name);
+      if (paper && !confirm(`“${title}” already exists${group_name ? ` in ${group_name}` : ""}. Replace its question pictures with these?${paper.is_published ? " Students can see this paper now." : ""}`)) { status("Not saved. Change the title to make a new paper."); return; }
+    }
+    if (!paper) {
+      const { data, error } = await supabase.from("papers").insert({
+        title, subject, paper_type: f.paper_type.value, group_name, year: Number(f.year.value) || null,
+        total_questions: max, duration_minutes: minutes, created_by: session.user.id,
+      }).select().single();
+      if (error) throw error;
+      paper = data;
+    } else if (paper.total_questions < max) {
+      const { error } = await supabase.from("papers").update({ total_questions: max }).eq("id", paper.id);
+      if (error) throw error;
+    }
+    saved = paper; // pressing Save again after a problem carries on with the same paper
+
+    const list = groups(Q), items = [], failed = [];
+    if (!existing) {
+      for (const g of list.filter((x) => !x.note)) items.push({ n: g.n, file: await toFile(cutPicture(Q.pages, g.boxes), `q${g.n}.png`) });
+      const done = await uploadQuestionImages(paper, items, (d, t) => status(`Uploading question ${d} of ${t}…`));
+      failed.push(...done.failed);
+      if (done.rows.length) await saveQuestionRows(paper, done.rows);
+    }
+
+    status("Saving the answers…");
+    const { data: rows, error: rowsError } = await supabase.from("questions").select("id,question_number").eq("paper_id", paper.id);
+    if (rowsError) throw rowsError;
+    const idOf = new Map(rows.map((q) => [q.question_number, q.id]));
+    const change = async (n, values, what) => {
+      const { error } = await supabase.from("questions").update(values).eq("id", idOf.get(n));
+      if (error) { console.error(`[saving ${what}]`, error); failed.push(`${what} ${n}`); }
+      return !error;
+    };
+    /** Puts one picture in the reviews folder and its address on the question. */
+    const attach = async (n, name, column, blob, what) => {
+      const path = `${paper.subject}/${paper.id}/${name}-q${String(n).padStart(3, "0")}.webp`;
+      const { error } = await supabase.storage.from("reviews").upload(path, blob, { contentType: "image/webp", upsert: true });
+      if (error) { console.error(`[uploading ${what}]`, error); failed.push(`${what} ${n}`); return false; }
+      const { data } = supabase.storage.from("reviews").getPublicUrl(path);
+      return change(n, { [column]: `${data.publicUrl}?v=${Date.now()}` }, what);
+    };
+    const fresh = [...answers].filter(([n, a]) => idOf.has(n) && had.get(n)?.join() !== a);
+    await pool(fresh, 6, ([n, a]) => change(n, { correct_answers: [a] }, "answer"));
+    for (const g of list.filter((x) => x.note && idOf.has(x.n)))
+      await attach(g.n, "instr", "instruction_image_url", await toWebp(await toFile(cutPicture(Q.pages, g.boxes), "note.png")), "instructions");
+
+    const worked = groups(M).filter((g) => idOf.has(g.n));
+    let done = 0, good = 0;
+    // Not made smaller like the questions: a long worked answer must stay readable.
+    await pool(worked, 4, async (g) => {
+      const blob = await new Promise((ok) => cutPicture(M.pages, g.boxes).toBlob(ok, "image/webp", 0.75));
+      if (!blob) failed.push(`worked answer ${g.n}`);
+      else if (await attach(g.n, "review", "review_image_url", blob, "worked answer")) good++;
+      status(`Uploading worked answer ${++done} of ${worked.length}…`);
+    });
+    if (failed.length) { status(`Some parts were not saved: ${esc(failed.slice(0, 4).join("; "))}${failed.length > 4 ? "…" : ""}. Press ${saveLabel} to try again.`, true); return; }
+    Q.edited = M.edited = false;
+    if (existing) had = new Map([...had].map(([n, a]) => [n, answers.has(n) ? [answers.get(n)] : a]));
+    const none = existing ? [...had.values()].filter((a) => !a.length).length : unanswered(Q).length;
+    status(`<b>Saved.</b> ${existing ? `${fresh.length} answer${fresh.length === 1 ? "" : "s"} changed.` : `${items.length} questions are in${none ? "" : ", with all their answers"}.`}${none ? ` ${none} still need an answer.` : ""}${good ? ` ${good} worked answers are in. Students see them after they check an answer in practice mode.` : ""} ${paper.is_published ? "" : "Students can't see the paper until you publish it. "}<a class="link" href="questions.html?paper=${paper.id}">Open the questions</a> or <a class="link" href="papers.html">go to Papers</a>.`);
+  } catch (e) {
+    console.error("[saving the paper]", e);
+    status(`Not everything was saved: ${esc(e.message ?? "unknown problem")}. Press ${saveLabel} to try again.`, true);
+  } finally { btn.disabled = false; btn.textContent = saveLabel; }
+});
+setAdding(false, true);
+</script><script src="../../js/motion.js"></script>
+</body>
+</html>
