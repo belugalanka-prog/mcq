@@ -1,9 +1,27 @@
 -- =====================================================================
 -- Live classes: a timetable of YouTube lessons that every student watches
--- at the same moment, with a break in the middle.
+-- at the same moment, the tutors who teach them, and lesson requests.
 -- Paste this whole file into Supabase → SQL Editor → New query → Run.
 -- Needs schema.sql (is_staff) to be in place already. Safe to run again.
 -- =====================================================================
+
+-- The tutors of each subject. Someone who teaches both subjects has one row for each.
+create table if not exists tutors (
+  id         uuid primary key default gen_random_uuid(),
+  name       text not null check (char_length(trim(name)) between 1 and 80),
+  subject    text not null check (subject in ('physics','chemistry')),
+  about      text check (char_length(about) <= 200),
+  is_active  boolean not null default true,    -- false hides the tutor from students
+  created_at timestamptz not null default now()
+);
+create unique index if not exists tutors_subject_name_idx on tutors (subject, lower(trim(name)));
+alter table tutors enable row level security;
+drop policy if exists "students see tutors" on tutors;
+create policy "students see tutors" on tutors for select to authenticated using (is_active or is_staff());
+drop policy if exists "staff manage tutors" on tutors;
+create policy "staff manage tutors" on tutors for all using (is_staff()) with check (is_staff());
+revoke all on tutors from anon;
+grant select, insert, update, delete on tutors to authenticated;
 
 create table if not exists live_classes (
   id                   uuid primary key default gen_random_uuid(),
@@ -35,6 +53,13 @@ end $$;
 alter table live_classes drop constraint if exists live_breaks_inside_video;
 alter table live_classes add constraint live_breaks_inside_video
   check (0 < all (break_times) and duration_seconds > all (break_times));
+-- Earlier versions kept a typed teacher name on each class. Turn those names into tutors.
+alter table live_classes add column if not exists tutor_id uuid references tutors(id) on delete set null;
+insert into tutors (name, subject)
+  select distinct left(trim(teacher), 80), subject from live_classes where tutor_id is null and trim(teacher) <> ''
+  on conflict do nothing;
+update live_classes c set tutor_id = t.id, teacher = null from tutors t
+ where c.tutor_id is null and t.subject = c.subject and lower(trim(t.name)) = lower(left(trim(c.teacher), 80));
 create index if not exists live_classes_starts_at_idx on live_classes (starts_at);
 
 -- Students get no policy on this table at all, the same way as questions.
@@ -61,7 +86,8 @@ begin
     'now_ms', (extract(epoch from clock_timestamp()) * 1000)::bigint,
     'classes', coalesce((
       select jsonb_agg(jsonb_build_object(
-        'id', c.id, 'title', c.title, 'subject', c.subject, 'teacher', c.teacher,
+        'id', c.id, 'title', c.title, 'subject', c.subject,
+        'tutor_id', c.tutor_id, 'teacher', coalesce(t.name, c.teacher),
         'starts_at', c.starts_at, 'ended_at', c.ended_at,
         'has_video', c.video_id is not null,
         'video_id', case when c.ended_at is null
@@ -81,6 +107,7 @@ begin
            and starts_at < now() + interval '30 days'
          order by starts_at limit 60
       ) c
+      left join tutors t on t.id = c.tutor_id
     ), '[]'::jsonb)
   );
 end;
@@ -201,3 +228,98 @@ grant execute on function get_live_classes()     to authenticated;
 grant execute on function start_live_class(uuid) to authenticated;
 grant execute on function end_live_class(uuid)   to authenticated;
 grant select, insert, update, delete on live_classes to authenticated;
+
+-- ---------------------------------------------------------------------
+-- Lesson requests: a student asks for a lesson, a tutor and up to 3 times.
+-- ---------------------------------------------------------------------
+create table if not exists lesson_requests (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references profiles(id) on delete cascade,
+  subject     text not null check (subject in ('physics','chemistry')),
+  lesson      text not null check (char_length(trim(lesson)) between 2 and 140),
+  tutor_id    uuid references tutors(id) on delete set null,
+  tutor_name  text check (char_length(tutor_name) <= 80),   -- typed, when the tutor is not in the list
+  times       timestamptz[] not null check (cardinality(times) between 1 and 3),
+  note        text check (char_length(note) <= 500),
+  status      text not null default 'open' check (status in ('open','planned','declined')),
+  class_id    uuid references live_classes(id) on delete set null,
+  reply       text check (char_length(reply) <= 500),
+  created_at  timestamptz not null default now(),
+  resolved_at timestamptz
+);
+create index if not exists lesson_requests_status_idx on lesson_requests (status, created_at);
+create index if not exists lesson_requests_user_idx on lesson_requests (user_id, created_at);
+alter table lesson_requests enable row level security;
+drop policy if exists "ask for a lesson" on lesson_requests;
+create policy "ask for a lesson" on lesson_requests for insert to authenticated
+  with check (user_id = auth.uid() and status = 'open' and class_id is null and reply is null);
+drop policy if exists "read own lesson requests" on lesson_requests;
+create policy "read own lesson requests" on lesson_requests for select using (user_id = auth.uid() or is_staff());
+drop policy if exists "cancel own open lesson request" on lesson_requests;
+create policy "cancel own open lesson request" on lesson_requests for delete
+  using ((user_id = auth.uid() and status = 'open') or is_staff());
+drop policy if exists "staff answer lesson requests" on lesson_requests;
+create policy "staff answer lesson requests" on lesson_requests for update using (is_staff()) with check (is_staff());
+revoke all on lesson_requests from anon;
+grant select, insert, update, delete on lesson_requests to authenticated;
+
+create or replace function guard_lesson_requests() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null or is_staff() then return new; end if;
+  if exists (select 1 from profiles where id = auth.uid() and is_suspended) then
+    raise exception 'Your account is suspended';
+  end if;
+  new.created_at := now();   -- the limit below counts by this, so students can't set it
+  if not (now() < all (new.times) and now() + interval '180 days' > all (new.times)) then
+    raise exception 'Choose times in the next 6 months.';
+  end if;
+  if new.tutor_id is not null and not exists (
+       select 1 from tutors where id = new.tutor_id and subject = new.subject and is_active) then
+    raise exception 'That tutor does not teach this subject. Please choose again.';
+  end if;
+  if (select count(*) from lesson_requests where user_id = new.user_id and status = 'open') >= 10 then
+    raise exception 'You already have 10 requests waiting. Cancel one first.';
+  end if;
+  if (select count(*) from lesson_requests
+       where user_id = new.user_id and created_at > now() - interval '1 hour') >= 5 then
+    raise exception 'You have sent several requests recently. Please try again later.';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists trg_guard_lesson_requests on lesson_requests;
+create trigger trg_guard_lesson_requests before insert on lesson_requests
+  for each row execute function guard_lesson_requests();
+
+-- If a class is deleted before it happens, its requests go back to waiting.
+create or replace function reopen_lesson_requests() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if old.starts_at > now() then
+    update lesson_requests set status = 'open', class_id = null, resolved_at = null where class_id = old.id;
+  end if;
+  return old;
+end;
+$$;
+drop trigger if exists trg_reopen_lesson_requests on live_classes;
+create trigger trg_reopen_lesson_requests before delete on live_classes
+  for each row execute function reopen_lesson_requests();
+
+-- A student's own requests, with the class each one became.
+create or replace function get_my_lesson_requests()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', r.id, 'subject', r.subject, 'lesson', r.lesson, 'tutor', coalesce(t.name, r.tutor_name),
+    'times', r.times, 'status', r.status, 'reply', r.reply,
+    'class_title', c.title, 'class_starts_at', c.starts_at
+  ) order by r.created_at desc), '[]'::jsonb)
+  from (select * from lesson_requests where user_id = auth.uid() order by created_at desc limit 10) r
+  left join tutors t on t.id = r.tutor_id
+  left join live_classes c on c.id = r.class_id;
+$$;
+revoke all on function get_my_lesson_requests() from public, anon;
+grant execute on function get_my_lesson_requests() to authenticated;
+
+notify pgrst, 'reload schema';
