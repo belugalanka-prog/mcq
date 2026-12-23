@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en"> 
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My revision | A/L Master</title>
+<meta name="description" content="Plan your week, work through every subtopic, and see what to revise next.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#5a4be1">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="A/L Master">
+<meta property="og:title" content="My revision | A/L Master">
+<meta property="og:description" content="Plan your week, work through every subtopic, and see what to revise next.">
+<meta property="og:image" content="https://almcq.vercel.app/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A/L Master — A/L Physics and Chemistry MCQ practice papers">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="My revision | A/L Master">
+<meta name="twitter:description" content="Plan your week, work through every subtopic, and see what to revise next.">
+<meta name="twitter:image" content="https://almcq.vercel.app/og-image.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://quhtajfhcsuqfrwsxmbg.supabase.co" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'"><noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600&display=swap" rel="stylesheet"></noscript>
+<link rel="stylesheet" href="css/styles.css">
+<link rel="stylesheet" href="css/revision.css?v=1">
+<script src="config.js"></script>
+<script src="js/consent.js" defer></script>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'light'}catch(e){}</script>
+<script src="js/no-context-menu.js"></script>
+</head>
+<body>
+<div class="wrap no-motion" id="page">
+  <div id="topbar"></div>
+  <h1 style="font-size:32px">My revision</h1>
+  <p class="muted" id="lead" style="margin-top:8px;font-size:14px">Loading…</p>
+  <div class="rv-nav hidden" id="nav" role="group" aria-label="Parts of My revision"></div>
+  <div id="view"></div>
+</div>
+<dialog class="rv-dialog" id="dialog" aria-labelledby="dialog-title"></dialog>
+
+<script type="module">
+import { requireUser } from "./js/auth.js";
+import { supabase } from "./js/supabase.js";
+import { mountRail, mountTopbar, mountFooter } from "./js/shell.js";
+import { esc } from "./js/format.js";
+import { dbError, toast } from "./js/db.js";
+import { SUBJECTS, PLAN_SUBJECTS, CONFIDENCE, subjectName, today, niceDay, when, isOpenFor, saveProgress, revisedNow, confidenceButtons, askQuestion } from "./js/revision.js?v=1";
+import { addDays, monday, weekday, toMin, toTime, studyQueues, freeTime, makeWeek, isFinished, isWeak } from "./js/revision-plan.js?v=1";
+
+mountRail(); mountFooter();
+mountTopbar({ tabs: [{ href: "revision.html", label: "My revision" }, { href: "topics.html", label: "Lessons" }, { href: "dashboard.html", label: "Dashboard" }], search: false });
+const session = await requireUser();
+if (!session) throw new Error("redirecting");
+const me = session.user.id, $ = (id) => document.getElementById(id), view = $("view"), dialog = $("dialog");
+const DAYS = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const VIEWS = { today: "Today", week: "My week", subtopics: "Subtopics", mistakes: "Mistakes", marks: "Past paper marks", tools: "To-dos, videos, timer" };
+const options = (map, value) => Object.entries(map).map(([k, l]) => `<option value="${k}"${k === value ? " selected" : ""}>${l}</option>`).join("");
+
+if (!(await isOpenFor(session))) {
+  $("lead").textContent = "This is opening soon. Your teachers are checking the subtopics.";
+  throw new Error("not open yet");
+}
+
+/* ---------- everything the student has ---------- */
+const mine = (table) => supabase.from(table).select("*").eq("user_id", me);
+const results = await Promise.all([
+  supabase.from("rev_units").select("*").order("position"), supabase.from("rev_subtopics").select("*").order("position"),
+  mine("rev_progress"), supabase.rpc("rev_accuracy"), mine("rev_settings").maybeSingle(),
+  mine("rev_sessions").gte("day", addDays(monday(today()), -28)), mine("rev_todos"), mine("rev_videos"), mine("rev_marks").order("done_on"),
+]);
+const failed = results.find((r) => r.error);
+if (failed) {
+  dbError(failed.error, "loading My revision", { silent: true });
+  $("lead").textContent = "My revision couldn't be loaded. Check your connection and refresh the page.";
+  throw new Error("not loaded");
+}
+const [units, allSubtopics, progressRows, accuracyRows, , sessionRows, todoRows, videoRows, markRows] = results.map((r) => r.data);
+let settings = results[4].data, sessions = sessionRows, todos = todoRows, videos = videoRows, marks = markRows, mistakes = null;
+let subtopics = allSubtopics.filter((s) => s.is_active);
+const progress = new Map(progressRows.map((p) => [p.subtopic_id, p]));
+const accuracy = new Map(accuracyRows.map((a) => [a.subtopic_id, { answered: Number(a.answered), correct: Number(a.correct) }]));
+const unitOf = (s) => units.find((u) => u.id === s.unit_id), subtopic = (id) => allSubtopics.find((s) => s.id === id) ?? subtopics.find((s) => s.id === id);
+const inPlan = (subject) => (settings?.subjects ?? []).includes(subject === "pure" || subject === "applied" ? "maths" : subject);
+const mySubjects = () => Object.keys(SUBJECTS).filter(inPlan);
+const inSubject = (subject) => subtopics.filter((s) => unitOf(s)?.subject === subject);
+let weekStart = monday(today()), openSubject = null, openUnits = new Set(), mistakeFilter = "open", shown = 15, markGroup = null;
+$("lead").textContent = "Plan your week, work through each subtopic, and see what to revise next.";
+
+/* ---------- small dialogs ---------- */
+function openDialog(html) { dialog.innerHTML = html; dialog.showModal(); dialog.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => dialog.close())); }
+dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
+
+/** After studying a subtopic: how well do you know it now? */
+function askConfidence(id) {
+  const s = subtopic(id), p = progress.get(id);
+  if (!s) return;
+  openDialog(`<h2 id="dialog-title">How well do you know this now?</h2>
+    <p class="muted" style="margin:8px 0 14px;font-size:14px">${esc(s.name_en)}</p>
+    <label class="rv-check"><input class="rv-tick" type="checkbox" name="theory" checked> Theory finished</label>
+    <label class="rv-check" style="margin-bottom:12px"><input class="rv-tick" type="checkbox" name="questions" ${p?.questions ? "checked" : ""}> Questions practised</label>
+    ${confidenceButtons()}
+    <p class="muted" style="margin-top:12px;font-size:13px">The less sure you are, the sooner it comes back.</p>
+    <div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="pill pill-ghost" data-close>Not now</button></div>`);
+  dialog.querySelectorAll("[data-conf]").forEach((b) => b.addEventListener("click", async () => {
+    const c = Number(b.dataset.conf), box = (n) => dialog.querySelector(`[name=${n}]`).checked;
+    const row = await saveProgress(me, progress.get(id), id, { ...revisedNow(progress.get(id), c), theory: box("theory"), questions: box("questions") });
+    if (!row) return;
+    progress.set(id, row); dialog.close(); draw();
+    toast(`Saved. Revise it again ${when(row.next_date) === "tomorrow" ? "tomorrow" : `on ${niceDay(row.next_date)}`}.`, "success");
+  }));
+}
+
+/* ---------- sessions ---------- */
+const sessionsOn = (day) => sessions.filter((s) => s.day === day).sort((a, b) => a.start_min - b.start_min);
+const KIND = { learn: "Learn", revise: "Revise", paper: "Past paper", todo: "To-do", video: "Video", other: "" };
+const about = (s) => [KIND[s.kind], subjectName(s.subject)].filter(Boolean).join(", ");
+async function tickSession(s, done) {
+  const { error } = await supabase.from("rev_sessions").update({ done }).eq("id", s.id);
+  if (dbError(error, "saving")) { draw(); return; }
+  s.done = done;
+  if (s.kind === "todo" && s.ref_id) { const t = todos.find((x) => x.id === s.ref_id); if (t) await setTodo(t, done); }
+  if (s.kind === "video" && s.ref_id) { const v = videos.find((x) => x.id === s.ref_id); if (v) await setWatched(v, v.watched + (done ? 1 : -1)); }
+  draw();
+  if (done && s.subtopic_id && subtopic(s.subtopic_id)) askConfidence(s.subtopic_id);
+}
+function editSession(s, day = null) {
+  const v = s ?? { day: day ?? (weekStart > today() ? weekStart : today()), start_min: 18 * 60, minutes: settings.session_minutes, title: "", subject: null, kind: "other" };
+  openDialog(`<h2 id="dialog-title">${s ? "Change this session" : "Add a session"}</h2>
+    <form class="rv-form" style="margin-top:16px">
+      <label><span class="field-label">What will you do?</span><input class="field" name="title" maxlength="160" required value="${esc(v.title)}"></label>
+      <label><span class="field-label">Subject</span><select class="field" name="subject"><option value="">None</option>${options({ ...SUBJECTS, maths: "Combined Maths" }, v.subject)}</select></label>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px">
+        <label><span class="field-label">Day</span><input class="field" type="date" name="day" required value="${v.day}"></label>
+        <label><span class="field-label">Starts</span><input class="field" type="time" name="start" required value="${toTime(v.start_min)}"></label>
+        <label><span class="field-label">Minutes</span><input class="field" type="number" name="minutes" min="5" max="600" required value="${v.minutes}"></label>
+      </div>
+      ${s?.subtopic_id && subtopic(s.subtopic_id) ? `<a class="link" style="font-size:14px" href="subtopic.html?id=${s.subtopic_id}">Open this subtopic</a>` : ""}
+      <div class="row"><button class="pill pill-brand">${s ? "Save changes" : "Add session"}</button><button type="button" class="pill pill-ghost" data-close>Cancel</button>
+        ${s ? `<button type="button" class="pill pill-ghost" data-delete style="margin-left:auto;color:var(--bad-text)">Delete</button>` : ""}</div>
+    </form>`);
+  const form = dialog.querySelector("form"), f = form.elements;
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!f.title.value.trim()) { f.title.focus(); return; }
+    // auto:false means "Make my week" leaves it alone from now on
+    const values = { title: f.title.value.trim(), subject: f.subject.value || null, day: f.day.value, start_min: toMin(f.start.value), minutes: Number(f.minutes.value), auto: false };
+    const { data, error } = s ? await supabase.from("rev_sessions").update(values).eq("id", s.id).select().single()
+      : await supabase.from("rev_sessions").insert({ ...values, user_id: me, kind: "other" }).select().single();
+    if (dbError(error, "saving the session")) return;
+    sessions = [...sessions.filter((x) => x.id !== data.id), data]; dialog.close(); draw();
+  });
+  dialog.querySelector("[data-delete]")?.addEventListener("click", async () => {
+    const { error } = await supabase.from("rev_sessions").delete().eq("id", s.id);
+    if (dbError(error, "deleting the session")) return;
+    sessions = sessions.filter((x) => x.id !== s.id); dialog.close(); draw();
+  });
+}
+
+/* ---------- first visit, and settings ---------- */
+const GUESS = { 1: [["18:00", "20:00"]], 2: [["18:00", "20:00"]], 3: [["18:00", "20:00"]], 4: [["18:00", "20:00"]], 5: [["18:00", "20:00"]], 6: [["09:00", "12:00"]], 7: [["09:00", "12:00"]] };
+const spanHtml = ([a, b]) => `<div class="rv-span"><input class="field" type="time" data-from value="${a}" aria-label="From"><span class="muted">to</span><input class="field" type="time" data-to value="${b}" aria-label="To"><button type="button" class="back-btn" data-drop aria-label="Remove this time">×</button></div>`;
+function settingsForm(first) {
+  const s = settings ?? { subjects: Object.keys(PLAN_SUBJECTS), exam_date: "", free_hours: GUESS, session_minutes: 60, include_papers: true };
+  return `<form class="rv-form" id="settings-form">
+    <fieldset style="border:0;padding:0;margin:0"><legend class="field-label">Your subjects</legend><div class="row" style="gap:4px 20px">${Object.entries(PLAN_SUBJECTS).map(([k, l]) =>
+      `<label class="rv-check"><input class="rv-tick" type="checkbox" name="subject" value="${k}" ${s.subjects.includes(k) ? "checked" : ""}> ${l}</label>`).join("")}</div></fieldset>
+    <fieldset style="border:0;padding:0;margin:0;min-width:0"><legend class="field-label">When are you free to study?</legend><div class="rv-hours">${[1, 2, 3, 4, 5, 6, 7].map((d) =>
+      `<div class="rv-hour" data-day="${d}"><b>${DAYS[d]}</b><div><div data-spans>${(s.free_hours[d] ?? []).map(spanHtml).join("")}</div><button type="button" class="pill pill-ghost" data-more>Add a time</button></div></div>`).join("")}</div></fieldset>
+    <div class="grid g2">
+      <label><span class="field-label">Length of one session</span><select class="field" name="minutes">${[30, 45, 60, 90, 120].map((m) => `<option value="${m}"${m === s.session_minutes ? " selected" : ""}>${m} minutes</option>`).join("")}</select></label>
+      <label><span class="field-label">Your exam date (optional)</span><input class="field" type="date" name="exam" value="${s.exam_date ?? ""}"></label>
+    </div>
+    <label class="rv-check"><input class="rv-tick" type="checkbox" name="papers" ${s.include_papers ? "checked" : ""}> Put one past paper in my week when it fits</label>
+    <p class="form-msg err" id="settings-msg" role="alert"></p>
+    <div class="row"><button class="pill pill-brand">${first ? "Save and make my week" : "Save"}</button>${first ? "" : `<button type="button" class="pill pill-ghost" data-close>Cancel</button>`}</div>
+    <p class="muted" style="font-size:13px">Your teachers can see your progress and marks. They can't see your notes.</p>
+  </form>`;
+}
+function wireSettings(first) {
+  const form = $("settings-form"), f = form.elements;
+  form.addEventListener("click", (e) => {
+    if (e.target.closest("[data-drop]")) e.target.closest(".rv-span").remove();
+    const more = e.target.closest("[data-more]");
+    if (more) { const box = more.parentElement.querySelector("[data-spans]"); box.insertAdjacentHTML("beforeend", spanHtml(["18:00", "20:00"])); box.lastElementChild.querySelector("input").focus(); }
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const msg = $("settings-msg"); msg.textContent = "";
+    const subjects = [...form.querySelectorAll("[name=subject]:checked")].map((x) => x.value), free_hours = {};
+    if (!subjects.length) { msg.textContent = "Choose at least one subject."; return; }
+    for (const row of form.querySelectorAll("[data-day]")) {
+      const spans = [...row.querySelectorAll(".rv-span")].map((s) => [s.querySelector("[data-from]").value, s.querySelector("[data-to]").value]);
+      if (spans.some(([a, b]) => !a || !b || b <= a)) { msg.textContent = `Check the times on ${DAYS[row.dataset.day]}. Each one must end after it starts.`; return; }
+      if (spans.length) free_hours[row.dataset.day] = spans;
+    }
+    const row = { user_id: me, subjects, free_hours, exam_date: f.exam.value || null, session_minutes: Number(f.minutes.value), include_papers: f.papers.checked, updated_at: new Date().toISOString() };
+    const { error } = await supabase.from("rev_settings").upsert(row, { onConflict: "user_id" });
+    if (dbError(error, "saving your settings")) return;
+    settings = row;
+    if (first) { go("week"); await makeMyWeek(); } else { dialog.close(); draw(); toast("Saved.", "success"); }
+  });
+}
+function openSettings() { openDialog(`<h2 id="dialog-title" style="margin-bottom:14px">Free hours and subjects</h2>${settingsForm(false)}`); dialog.style.width = "min(560px,calc(100vw - 32px))"; dialog.addEventListener("close", () => { dialog.style.width = ""; }, { once: true }); wireSettings(false); }
+
+/* ---------- make my week ---------- */
+let making = false;
+async function makeMyWeek() {
+  if (making) return;
+  const now = new Date(), end = addDays(weekStart, 6), t = today();
+  if (end < t) return;
+  const inWeek = sessions.filter((s) => s.day >= weekStart && s.day <= end), old = inWeek.filter((s) => s.auto && !s.done && s.day >= t), busy = inWeek.filter((s) => !old.includes(s));
+  const free = freeTime({ weekStart, freeHours: settings.free_hours, busy, today: t, nowMin: now.getHours() * 60 + now.getMinutes() });
+  if (!free.length) { toast(Object.keys(settings.free_hours).length ? "There is no free time left in this week. Change your free hours, or go to next week." : "Add your free hours first.", "error"); return; }
+  const planned = new Set(sessions.filter((s) => !old.includes(s) && !s.done && s.day >= t || busy.includes(s)).map((s) => s.subtopic_id).filter(Boolean));
+  const queues = studyQueues({ units, subtopics: subtopics.filter((s) => !planned.has(s.id)), progress, accuracy, subjects: settings.subjects, today: t, weekEnd: end });
+  const has = (k, id) => busy.some((s) => s.kind === k && s.ref_id === id && !s.done);
+  const made = makeWeek({ free, queues, minutes: settings.session_minutes, papers: settings.include_papers && !busy.some((s) => s.kind === "paper") ? paperChoices() : [],
+    todos: todos.filter((x) => !x.done && !has("todo", x.id)), videos: videos.filter((x) => x.watched < x.total && !has("video", x.id)) });
+  if (!made.length) { toast("There is nothing left to plan. Add a to-do, or revise a subtopic to bring it back.", "info"); return; }
+  making = true;
+  const { data, error } = await supabase.from("rev_sessions").insert(made.map((s) => ({ ...s, user_id: me, auto: true, done: false }))).select();
+  if (!dbError(error, "making your week")) {
+    // The old plan goes only after the new one is saved.
+    const gone = old.length ? await supabase.from("rev_sessions").delete().in("id", old.map((s) => s.id)) : {};
+    dbError(gone.error, "clearing the old plan");
+    sessions = [...sessions.filter((s) => gone.error || !old.includes(s)), ...data];
+    toast(`${data.length} sessions planned.`, "success");
+  }
+  making = false; draw();
+}
+/** Papers to put in the week: the subject with the fewest marks first. Titles stay general, since each student has their own papers. */
+function paperChoices() {
+  const kinds = [["physics", "mcq", "Physics Paper I (MCQ)", 120], ["chemistry", "mcq", "Chemistry Paper I (MCQ)", 120], ["pure", "paper", "Combined Maths I (Pure)", 180], ["applied", "paper", "Combined Maths II (Applied)", 180], ["physics", "essay", "Physics Paper II", 180], ["chemistry", "essay", "Chemistry Paper II", 180]];
+  const used = (s, p) => marks.filter((m) => m.subject === s && m.part === p).length + sessions.filter((x) => x.kind === "paper" && x.done && x.subject === s).length;
+  return kinds.filter(([s]) => inPlan(s)).map(([subject, part, title, minutes]) => ({ subject, title: `Past paper: ${title}`, minutes, n: used(subject, part) })).sort((a, b) => a.n - b.n);
+}
+
+/* ---------- today ---------- */
+const nextLate = () => subtopics.filter((s) => inPlan(unitOf(s)?.subject) && progress.get(s.id)?.next_date <= today()).sort((a, b) => progress.get(a.id).next_date.localeCompare(progress.get(b.id).next_date));
+function drawToday() {
+  const list = sessionsOn(today()), due = nextLate(), left = settings.exam_date ? Math.round((new Date(settings.exam_date) - new Date(today())) / 864e5) : -1;
+  const weak = subtopics.filter((s) => inPlan(unitOf(s)?.subject) && isWeak(progress.get(s.id), accuracy.get(s.id)) && !due.includes(s)).slice(0, 5);
+  view.innerHTML = `<div class="rv-two">
+    <div class="rv-stack">
+      <section class="card card-pad"><div class="card-head"><h2>${niceDay(today(), { weekday: "long", day: "numeric", month: "long" })}</h2>${left >= 0 ? `<span class="rv-chip num">${left} day${left === 1 ? "" : "s"} to your exam</span>` : ""}</div>
+        ${list.map((s) => `<div class="rv-line ${s.done ? "rv-done" : ""}"><label class="rv-hit"><input class="rv-tick" type="checkbox" data-ses="${s.id}" ${s.done ? "checked" : ""} aria-label="${esc(s.title)} is done"></label>
+          <div class="rv-grow"><p class="rv-t">${esc(s.title)}</p><p class="rv-s num">${toTime(s.start_min)} to ${toTime(Math.min(s.start_min + s.minutes, 1439))}${about(s) ? `, ${about(s)}` : ""}</p></div>
+          ${s.subtopic_id && subtopic(s.subtopic_id) ? `<a class="pill pill-soft" href="subtopic.html?id=${s.subtopic_id}">Open</a>` : ""}</div>`).join("")
+        || `<p class="muted" style="font-size:14px;line-height:1.6">Nothing is planned for today.</p><button class="pill pill-brand" data-go="week" style="margin-top:14px">Plan my week</button>`}
+      </section>
+      <section class="card card-pad"><div class="card-head"><h2>Due for revision</h2>${due.length ? `<span class="rv-chip num">${due.length}</span>` : ""}</div>
+        ${due.slice(0, 8).map((s) => subtopicLine(s, `<span class="${progress.get(s.id).next_date < today() ? "rv-late" : ""}">Due ${progress.get(s.id).next_date < today() ? niceDay(progress.get(s.id).next_date) : "today"}</span>`)).join("")
+        || `<p class="muted" style="font-size:14px;line-height:1.6">Nothing is due. When you revise a subtopic, it comes back here at the right time.</p>`}
+        ${due.length > 8 ? `<p class="rv-s" style="margin-top:8px">And ${due.length - 8} more. Make your week to spread them out.</p>` : ""}
+      </section>
+    </div>
+    <div class="rv-stack">
+      <section class="card card-pad"><div class="card-head"><h2>Progress</h2></div>${mySubjects().map((k) => { const all = inSubject(k), n = all.filter((s) => isFinished(progress.get(s.id))).length; return `
+        <div style="margin-top:14px"><div class="between rv-t" style="margin-bottom:7px"><span>${SUBJECTS[k]}</span><span class="rv-s num">${n} of ${all.length}</span></div><div class="bar"><span style="width:${all.length ? n / all.length * 100 : 0}%"></span></div></div>`; }).join("")}
+        <p class="rv-s" style="margin-top:14px">A subtopic is finished after the theory, the questions and one revision.</p></section>
+      ${weak.length ? `<section class="card card-pad"><div class="card-head"><h2>Weak subtopics</h2></div>${weak.map((s) => subtopicLine(s, esc(weakWhy(s)))).join("")}</section>` : ""}
+    </div></div>`;
+}
+const weakWhy = (s) => { const a = accuracy.get(s.id), c = progress.get(s.id)?.confidence; return a?.answered >= 4 && a.correct / a.answered < 0.5 ? `${a.correct} of ${a.answered} questions correct` : `You know it: ${CONFIDENCE[c].toLowerCase()}`; };
+const subtopicLine = (s, note) => `<div class="rv-line"><div class="rv-grow"><p class="rv-t">${esc(s.name_en)}</p><p class="rv-s">${subjectName(unitOf(s).subject)}. ${note}</p></div><a class="pill pill-soft" href="subtopic.html?id=${s.id}">Open</a></div>`;
+
+/* ---------- my week ---------- */
+function drawWeek() {
+  const days = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(weekStart, i)), all = days.flatMap(sessionsOn), past = days[6] < today();
+  const hours = (list) => { const m = list.reduce((n, s) => n + s.minutes, 0); return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
+  view.innerHTML = `<div class="row" style="margin-bottom:14px">
+      <button class="back-btn" data-week="-7" aria-label="Week before">‹</button>
+      <h2 style="font-size:17px;padding:0 4px">${niceDay(days[0], { day: "numeric", month: "short" })} to ${niceDay(days[6], { day: "numeric", month: "short" })}</h2>
+      <button class="back-btn" data-week="7" aria-label="Week after">›</button>
+      ${weekStart !== monday(today()) ? `<button class="pill pill-ghost" data-week="0">This week</button>` : ""}
+      <p class="rv-s num" style="margin-left:auto">${all.length ? `${hours(all.filter((s) => s.done))} done of ${hours(all)}` : ""}</p></div>
+    <div class="row" style="margin-bottom:16px">
+      ${past ? "" : `<button class="pill pill-brand" id="make">${all.some((s) => s.auto && !s.done) ? "Make it again" : "Make my week"}</button>`}
+      <button class="pill pill-soft" id="add">Add a session</button><button class="pill pill-ghost" id="hours">Free hours and subjects</button></div>
+    ${all.length || past ? "" : `<p class="muted" style="font-size:14px;margin-bottom:14px;max-width:65ch;line-height:1.6">Press Make my week. Your free hours are filled with what is due, then your weak subtopics, then new ones.</p>`}
+    <div class="rv-week">${days.map((d) => `<section class="rv-day ${d === today() ? "is-today" : ""}"><h3>${DAYS[weekday(d)]}<span class="num">${niceDay(d, { day: "numeric", month: "short" })}</span></h3>
+      ${sessionsOn(d).map((s) => `<div class="rv-ses ${s.done ? "rv-done" : ""}"><input class="rv-tick" type="checkbox" data-ses="${s.id}" ${s.done ? "checked" : ""} aria-label="${esc(s.title)} is done">
+        <button data-edit="${s.id}"><span class="rv-s num">${toTime(s.start_min)}</span><br><span class="rv-t">${esc(s.title)}</span><br><span class="rv-s num">${[about(s), `${s.minutes} min`].filter(Boolean).join(", ")}</span></button></div>`).join("") || `<p class="rv-s" style="padding:0 2px">Free</p>`}</section>`).join("")}</div>
+    ${all.some((s) => s.auto && !s.done) && !past ? `<p class="rv-s" style="margin-top:14px">Press a session to change it. “Make it again” keeps what you ticked, changed or added.</p>` : ""}`;
+  $("make")?.addEventListener("click", makeMyWeek); $("add").addEventListener("click", () => editSession(null)); $("hours").addEventListener("click", openSettings);
+}
+
+/* ---------- subtopics ---------- */
+function drawSubtopics() {
+  const subjects = mySubjects();
+  if (!subjects.includes(openSubject)) openSubject = subjects[0];
+  view.innerHTML = `<div class="row" role="group" aria-label="Subject" style="margin-bottom:16px">${subjects.map((k) => `<button class="pill ${k === openSubject ? "pill-soft" : "pill-ghost"}" data-subject="${k}" aria-pressed="${k === openSubject}">${SUBJECTS[k]}</button>`).join("")}</div>
+    <div class="card">${units.filter((u) => u.subject === openSubject).map((u) => { const list = subtopics.filter((s) => s.unit_id === u.id), n = list.filter((s) => isFinished(progress.get(s.id))).length; return `
+      <details class="rv-unit" data-unit="${u.id}" ${openUnits.has(u.id) ? "open" : ""}><summary><div style="flex:1;min-width:0"><p class="rv-t" style="font-size:15px">${u.position}. ${esc(u.name_en)}</p><p class="rv-s" lang="si">${esc(u.name_si ?? "")}</p></div>
+        <span class="rv-s num">${n} of ${list.length}</span><div class="bar"><span style="width:${list.length ? n / list.length * 100 : 0}%"></span></div></summary>
+        <div class="rv-body">${list.map((s) => { const p = progress.get(s.id), a = accuracy.get(s.id); return `
+          <a class="rv-row" href="subtopic.html?id=${s.id}"><div class="rv-grow" style="flex:1;min-width:0"><p class="rv-t">${esc(s.name_en)}</p>${s.name_si ? `<p class="rv-s" lang="si">${esc(s.name_si)}</p>` : ""}</div>
+            <div class="rv-marks">${s.owner ? `<span class="rv-chip">Yours</span>` : ""}${isFinished(p) ? `<span class="rv-chip ok">Finished</span>` : p?.theory ? `<span class="rv-chip">Theory done</span>` : ""}${isWeak(p, a) ? `<span class="rv-chip warn">Weak</span>` : ""}${p?.next_date && p.next_date <= today() ? `<span class="rv-chip bad">Due</span>` : ""}</div></a>`; }).join("")}
+          <form class="row" data-own="${u.id}" style="padding-top:12px;border-top:1px solid var(--hairline)"><input class="field" name="name" maxlength="120" placeholder="Add your own subtopic" aria-label="Add your own subtopic to ${esc(u.name_en)}" style="flex:1 1 180px;width:auto"><button class="pill pill-soft">Add</button></form>
+        </div></details>`; }).join("")}</div>`;
+  view.querySelectorAll("details").forEach((d) => d.addEventListener("toggle", () => openUnits[d.open ? "add" : "delete"](d.dataset.unit)));
+  view.querySelectorAll("[data-own]").forEach((form) => form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = form.elements.name.value.trim();
+    if (!name) { form.elements.name.focus(); return; }
+    const { data, error } = await supabase.from("rev_subtopics").insert({ unit_id: form.dataset.own, name_en: name, owner: me, position: 2000 }).select().single();
+    if (dbError(error, "adding the subtopic")) return;
+    subtopics.push(data); draw(); toast("Added. Only you can see it.", "success");
+  }));
+}
+
+/* ---------- mistakes ---------- */
+async function loadMistakes() {
+  const sync = await supabase.rpc("rev_sync_mistakes");
+  dbError(sync.error, "adding your wrong answers", { silent: true });
+  const { data, error } = await supabase.rpc("rev_my_mistakes");
+  if (dbError(error, "loading your mistakes")) return false;
+  mistakes = data; return true;
+}
+async function drawMistakes() {
+  if (!mistakes) { view.innerHTML = `<p class="muted" style="font-size:14px">Loading your mistakes…</p>`; if (!(await loadMistakes())) { view.innerHTML = `<p class="muted" style="font-size:14px">Your mistakes couldn't be loaded. Refresh the page to try again.</p>`; return; } if (current() !== "mistakes") return; }
+  const list = mistakes.filter((m) => m.status === mistakeFilter), count = (s) => mistakes.filter((m) => m.status === s).length;
+  const where = (m) => { const s = m.subtopic_id && subtopic(m.subtopic_id); return [subjectName(m.subject), s?.name_en ?? m.topic].filter(Boolean).join(", "); };
+  view.innerHTML = `<div class="row" style="margin-bottom:16px"><button class="pill ${mistakeFilter === "open" ? "pill-soft" : "pill-ghost"}" data-filter="open" aria-pressed="${mistakeFilter === "open"}">To fix <span class="num">${count("open")}</span></button><button class="pill ${mistakeFilter === "fixed" ? "pill-soft" : "pill-ghost"}" data-filter="fixed" aria-pressed="${mistakeFilter === "fixed"}">Fixed <span class="num">${count("fixed")}</span></button>
+      <button class="pill pill-brand" id="add-mistake" style="margin-left:auto">Add a mistake</button></div>
+    ${list.length ? `<div class="rv-stack">${list.slice(0, shown).map((m) => `<section class="card card-pad" data-mistake="${m.id}">
+      <div class="between" style="gap:12px;align-items:flex-start;margin-bottom:12px"><div><p class="rv-t">${esc(where(m))}</p><p class="rv-s">${m.question_id ? `Question ${m.question_number}, ${esc(m.paper_title)}` : "Added by you"}, ${niceDay(m.last_wrong_at.slice(0, 10), { day: "numeric", month: "short" })}</p></div>
+        <button class="pill pill-ghost" data-more-m style="flex:none">Move or remove</button></div>
+      <div data-body>${m.question_id ? `<img class="qimg" loading="lazy" src="${esc(m.question_image_url)}" alt="Question ${m.question_number}"><button class="pill pill-soft" data-again style="margin-top:12px">Try it again</button>`
+        : `<p style="font-size:14px;line-height:1.6;white-space:pre-wrap">${esc(m.body)}</p><button class="pill pill-soft" data-flip style="margin-top:12px">${m.status === "open" ? "I fixed this" : "Not fixed yet"}</button>`}</div></section>`).join("")}</div>
+      ${list.length > shown ? `<button class="pill pill-soft" id="more" style="margin-top:16px">Show more</button>` : ""}`
+    : `<div class="card state-empty">${mistakeFilter === "open" ? "No mistakes to fix. Wrong answers from your papers and practice are added here for you." : "Nothing fixed yet. Try a question again and answer it correctly to move it here."}</div>`}`;
+  $("add-mistake").addEventListener("click", () => mistakeDialog()); $("more")?.addEventListener("click", () => { shown += 15; draw(); });
+}
+const subtopicOptions = (subject, value) => units.filter((u) => u.subject === subject).map((u) => `<optgroup label="${esc(u.name_en)}">${subtopics.filter((s) => s.unit_id === u.id).map((s) => `<option value="${s.id}"${s.id === value ? " selected" : ""}>${esc(s.name_en)}</option>`).join("")}</optgroup>`).join("");
+function mistakeDialog(m = null) {
+  let subject = m?.subject ?? mySubjects()[0];
+  openDialog(`<h2 id="dialog-title">${m ? "Move or remove" : "Add a mistake"}</h2><form class="rv-form" style="margin-top:16px">
+    ${m ? "" : `<label><span class="field-label">Subject</span><select class="field" name="subject">${options(Object.fromEntries(mySubjects().map((k) => [k, SUBJECTS[k]])), subject)}</select></label>`}
+    <label><span class="field-label">Subtopic</span><select class="field" name="subtopic"><option value="">Not sure</option>${subtopicOptions(subject, m?.subtopic_id)}</select></label>
+    ${m?.question_id ? "" : `<label><span class="field-label">What went wrong, and what is right?</span><textarea class="field" name="body" rows="4" maxlength="1000" required>${esc(m?.body ?? "")}</textarea></label>`}
+    <div class="row"><button class="pill pill-brand">${m ? "Save changes" : "Add mistake"}</button><button type="button" class="pill pill-ghost" data-close>Cancel</button>${m ? `<button type="button" class="pill pill-ghost" data-delete style="margin-left:auto;color:var(--bad-text)">Remove</button>` : ""}</div></form>`);
+  const form = dialog.querySelector("form"), f = form.elements;
+  f.subject?.addEventListener("change", () => { subject = f.subject.value; f.subtopic.innerHTML = `<option value="">Not sure</option>${subtopicOptions(subject)}`; });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const values = { subtopic_id: f.subtopic.value || null, ...(f.body ? { body: f.body.value.trim() } : {}) };
+    if (f.body && !values.body) { f.body.focus(); return; }
+    const { error } = m ? await supabase.from("rev_mistakes").update(values).eq("id", m.id) : await supabase.from("rev_mistakes").insert({ ...values, user_id: me, subject });
+    if (dbError(error, "saving the mistake")) return;
+    mistakes = null; if (!m) mistakeFilter = "open"; dialog.close(); draw();
+  });
+  dialog.querySelector("[data-delete]")?.addEventListener("click", async () => {
+    // A question is hidden, not deleted, or it would come back from the old paper.
+    const { error } = m.question_id ? await supabase.from("rev_mistakes").update({ status: "hidden" }).eq("id", m.id) : await supabase.from("rev_mistakes").delete().eq("id", m.id);
+    if (dbError(error, "removing the mistake")) return;
+    mistakes = mistakes.filter((x) => x.id !== m.id); dialog.close(); draw();
+  });
+}
+
+/* ---------- past paper marks ---------- */
+const PARTS = { mcq: "Paper I (MCQ)", essay: "Paper II (essay)", paper: "Full paper" };
+const partsOf = (s) => (s === "pure" || s === "applied" ? { paper: s === "pure" ? "Combined Maths I" : "Combined Maths II" } : { mcq: PARTS.mcq, essay: PARTS.essay });
+const groupName = (g) => { const [s, p] = g.split(":"); return s === "pure" || s === "applied" ? `${SUBJECTS[s]}` : `${SUBJECTS[s]} ${PARTS[p]}`; };
+function drawMarks() {
+  const groups = [...new Set(marks.map((m) => `${m.subject}:${m.part}`))];
+  if (!groups.includes(markGroup)) markGroup = marks.length ? `${marks.at(-1).subject}:${marks.at(-1).part}` : null;
+  const list = marks.filter((m) => `${m.subject}:${m.part}` === markGroup).sort((a, b) => a.done_on.localeCompare(b.done_on)), first = mySubjects()[0];
+  view.innerHTML = `<div class="rv-two" style="grid-template-areas:none"><section class="card card-pad">
+      ${list.length ? `<div class="card-head" style="flex-wrap:wrap"><h2>Your marks</h2><select class="field" id="group" aria-label="Paper" style="width:auto;max-width:100%">${groups.map((g) => `<option value="${g}"${g === markGroup ? " selected" : ""}>${groupName(g)}</option>`).join("")}</select></div>
+        ${list.length > 1 ? chart(list) : ""}<div class="table-scroll"><table class="rv-table"><thead><tr><th>Paper</th><th>Date</th><th>Mark</th><th><span class="sr-only">Delete</span></th></tr></thead><tbody>
+        ${[...list].reverse().map((m) => `<tr><td>${esc(m.title)}</td><td class="num" style="white-space:nowrap">${niceDay(m.done_on, { day: "numeric", month: "short", year: "numeric" })}</td><td class="num">${Number(m.mark)}</td><td><button class="link" style="font-size:13px;min-height:32px" data-del-mark="${m.id}" aria-label="Delete ${esc(m.title)}">Delete</button></td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="state-empty">Add the marks of a paper you did. After two, you see how they change.</p>`}</section>
+    <section class="card card-pad"><div class="card-head"><h2>Add a mark</h2></div><form class="rv-form" id="mark-form">
+      <label><span class="field-label">Subject</span><select class="field" name="subject">${options(Object.fromEntries(mySubjects().map((k) => [k, SUBJECTS[k]])), first)}</select></label>
+      <label><span class="field-label">Which paper</span><select class="field" name="part">${options(partsOf(first))}</select></label>
+      <label><span class="field-label">Name, for example 2023 past paper</span><input class="field" name="title" maxlength="120" required></label>
+      <div class="grid" style="grid-template-columns:1fr 1fr;gap:12px"><label><span class="field-label">Mark out of 100</span><input class="field" name="mark" type="number" min="0" max="100" step="0.5" inputmode="decimal" required></label>
+      <label><span class="field-label">Date</span><input class="field" name="done_on" type="date" value="${today()}" max="${today()}" required></label></div>
+      <button class="pill pill-brand" style="align-self:flex-start">Add mark</button></form></section></div>`;
+  $("group")?.addEventListener("change", (e) => { markGroup = e.target.value; draw(); });
+  const form = $("mark-form"), f = form.elements;
+  f.subject.addEventListener("change", () => { f.part.innerHTML = options(partsOf(f.subject.value)); });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!f.title.value.trim()) { f.title.focus(); return; }
+    const { data, error } = await supabase.from("rev_marks").insert({ user_id: me, subject: f.subject.value, part: f.part.value, title: f.title.value.trim(), mark: Number(f.mark.value), done_on: f.done_on.value }).select().single();
+    if (dbError(error, "adding the mark")) return;
+    marks.push(data); markGroup = `${data.subject}:${data.part}`; draw(); toast("Added.", "success");
+  });
+  wireChart(list);
+}
+// Narrower drawing on a phone, so its text stays readable.
+const W = window.innerWidth < 600 ? 330 : 640, H = 240, L = 34, R = 16, TOP = 24, B = 30;
+const px = (i, n) => L + (W - L - R) * (n < 2 ? 0.5 : i / (n - 1)), py = (m) => TOP + (H - TOP - B) * (1 - m / 100);
+function chart(list) {
+  const pts = list.map((m, i) => [px(i, list.length), py(m.mark)]), end = list.length - 1;
+  return `<svg class="rv-chart" id="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${groupName(markGroup)}: from ${Number(list[0].mark)} to ${Number(list[end].mark)} over ${list.length} papers">
+    ${[0, 50, 100].map((v) => `<line x1="${L}" x2="${W - R}" y1="${py(v)}" y2="${py(v)}" stroke="var(--hairline)"/><text x="${L - 8}" y="${py(v) + 4}" text-anchor="end">${v}</text>`).join("")}
+    <polyline points="${pts.map((p) => p.join()).join(" ")}" fill="none" stroke="var(--brand-text)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    ${pts.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4.5" fill="var(--brand-text)" stroke="var(--surface)" stroke-width="2"/>`).join("")}
+    <text x="${pts[0][0]}" y="${H - 8}">${niceDay(list[0].done_on, { day: "numeric", month: "short" })}</text><text x="${pts[end][0]}" y="${H - 8}" text-anchor="end">${niceDay(list[end].done_on, { day: "numeric", month: "short" })}</text>
+    <line id="cross" y1="${TOP}" y2="${H - B}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/></svg>
+    <p class="rv-s num" id="chart-read" style="min-height:22px;margin-bottom:10px">${readMark(list[end])}</p>`;
+}
+const readMark = (m) => `${esc(m.title)}, ${niceDay(m.done_on, { day: "numeric", month: "short", year: "numeric" })}: <b style="color:var(--ink)">${Number(m.mark)}</b>`;
+function wireChart(list) {
+  const svg = $("chart"); if (!svg) return;
+  svg.addEventListener("pointermove", (e) => {
+    const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * W, i = Math.max(0, Math.min(list.length - 1, Math.round((x - L) / (W - L - R) * (list.length - 1))));
+    const c = $("cross"); c.setAttribute("x1", px(i, list.length)); c.setAttribute("x2", px(i, list.length)); c.setAttribute("visibility", "visible"); $("chart-read").innerHTML = readMark(list[i]);
+  });
+  svg.addEventListener("pointerleave", () => { $("cross").setAttribute("visibility", "hidden"); $("chart-read").innerHTML = readMark(list.at(-1)); });
+}
+
+/* ---------- to-dos, videos, timer ---------- */
+async function setTodo(t, done) { const { error } = await supabase.from("rev_todos").update({ done }).eq("id", t.id); if (!dbError(error, "saving the to-do")) t.done = done; }
+async function setWatched(v, n) { const watched = Math.max(0, Math.min(v.total, n)); const { error } = await supabase.from("rev_videos").update({ watched }).eq("id", v.id); if (!dbError(error, "saving the video")) v.watched = watched; }
+function drawTools() {
+  const list = [...todos].sort((a, b) => a.done - b.done || (a.due ?? "9").localeCompare(b.due ?? "9")), subjects = Object.fromEntries(mySubjects().map((k) => [k, SUBJECTS[k]]));
+  view.innerHTML = `<div class="rv-two"><div class="rv-stack">
+    <section class="card card-pad"><div class="card-head"><h2>To-dos</h2></div>
+      <form class="row" id="todo-form" style="margin-bottom:6px"><input class="field" name="title" maxlength="160" placeholder="What do you need to do?" aria-label="New to-do" required style="flex:2 1 200px;width:auto"><input class="field" type="date" name="due" aria-label="Do it by" style="flex:1 1 130px;width:auto"><button class="pill pill-brand">Add</button></form>
+      ${list.map((t) => `<div class="rv-line ${t.done ? "rv-done" : ""}"><label class="rv-hit"><input class="rv-tick" type="checkbox" data-todo="${t.id}" ${t.done ? "checked" : ""} aria-label="${esc(t.title)} is done"></label><div class="rv-grow"><p class="rv-t">${esc(t.title)}</p>${t.due ? `<p class="rv-s ${!t.done && t.due < today() ? "rv-late" : ""}">By ${niceDay(t.due)}</p>` : ""}</div><button class="back-btn" data-del-todo="${t.id}" aria-label="Delete ${esc(t.title)}">×</button></div>`).join("") || `<p class="rv-s" style="padding-top:8px">Nothing here yet. To-dos you add also go into your week.</p>`}</section>
+    <section class="card card-pad"><div class="card-head"><h2>Recorded lessons</h2></div>
+      ${videos.map((v) => `<div class="rv-line"><div class="rv-grow"><p class="rv-t">${esc(v.title)}</p><p class="rv-s num">${v.subject ? `${SUBJECTS[v.subject]}. ` : ""}${v.watched} of ${v.total} watched</p><div class="bar" style="margin-top:8px"><span style="width:${v.watched / v.total * 100}%"></span></div></div>
+        <button class="back-btn" data-watch="-1" data-v="${v.id}" aria-label="One less watched" ${v.watched ? "" : "disabled"}>−</button><button class="back-btn" data-watch="1" data-v="${v.id}" aria-label="One more watched" ${v.watched < v.total ? "" : "disabled"}>+</button><button class="back-btn" data-del-video="${v.id}" aria-label="Delete ${esc(v.title)}">×</button></div>`).join("")}
+      <form class="rv-form" id="video-form" style="${videos.length ? "border-top:1px solid var(--hairline);padding-top:16px;margin-top:4px" : ""}"><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px">
+        <label><span class="field-label">Name of the lessons</span><input class="field" name="title" maxlength="160" required></label><label><span class="field-label">Subject</span><select class="field" name="subject">${options(subjects)}</select></label>
+        <label><span class="field-label">How many videos</span><input class="field" type="number" name="total" min="1" max="500" required></label><label><span class="field-label">Minutes each</span><input class="field" type="number" name="minutes" min="5" max="600" value="60" required></label></div>
+        <button class="pill pill-soft" style="align-self:flex-start">Add lessons</button></form></section></div>
+    <section class="card card-pad" style="text-align:center"><div class="card-head"><h2>Exam timer</h2></div><p class="rv-clock num" id="clock" role="timer">0:00:00</p><p class="rv-s" id="clock-msg" role="status" style="min-height:22px;margin:6px 0 12px"></p>
+      <div class="row" id="clock-set" style="justify-content:center">${[["120", "2 hours"], ["180", "3 hours"]].map(([m, l]) => `<button class="pill pill-soft" data-timer="${m}">${l}</button>`).join("")}<form id="timer-form" class="row" style="justify-content:center"><input class="field" type="number" name="m" min="1" max="600" placeholder="Minutes" aria-label="Minutes" style="width:110px" required><button class="pill pill-ghost">Start</button></form></div>
+      <div class="row hidden" id="clock-run" style="justify-content:center"><button class="pill pill-brand" id="pause">Pause</button><button class="pill pill-ghost" id="stop">Stop</button></div></section></div>`;
+  $("todo-form").addEventListener("submit", async (e) => {
+    e.preventDefault(); const f = e.target.elements; if (!f.title.value.trim()) return;
+    const { data, error } = await supabase.from("rev_todos").insert({ user_id: me, title: f.title.value.trim(), due: f.due.value || null }).select().single();
+    if (!dbError(error, "adding the to-do")) { todos.push(data); draw(); $("todo-form").elements.title.focus(); }
+  });
+  $("video-form").addEventListener("submit", async (e) => {
+    e.preventDefault(); const f = e.target.elements; if (!f.title.value.trim()) return;
+    const { data, error } = await supabase.from("rev_videos").insert({ user_id: me, title: f.title.value.trim(), subject: f.subject.value, total: Number(f.total.value), minutes: Number(f.minutes.value) }).select().single();
+    if (!dbError(error, "adding the lessons")) { videos.push(data); draw(); }
+  });
+  $("timer-form").addEventListener("submit", (e) => { e.preventDefault(); startTimer(Number(e.target.elements.m.value)); });
+  $("pause").addEventListener("click", () => { const t = timer(); if (!t) return; setTimer(t.left == null ? { left: Math.max(0, t.end - Date.now()) } : { end: Date.now() + t.left }); });
+  $("stop").addEventListener("click", () => setTimer(null));
+  tick();
+}
+// The timer is kept on this device, so a refresh doesn't lose it.
+const timer = () => { try { return JSON.parse(localStorage.getItem("rev_timer")); } catch { return null; } };
+const setTimer = (t) => { try { t ? localStorage.setItem("rev_timer", JSON.stringify(t)) : localStorage.removeItem("rev_timer"); } catch {} tick(); };
+const startTimer = (m) => { setTimer({ end: Date.now() + m * 60000 }); $("pause")?.focus(); };
+function tick() {
+  const el = $("clock"); if (!el) return;
+  const t = timer(), left = t ? Math.max(0, t.left ?? t.end - Date.now()) : 0, s = Math.ceil(left / 1000), over = !!t && t.left == null && !s;
+  el.textContent = `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  const msg = !t ? "Choose how long the paper is." : over ? "Time is up. Stop writing." : t.left != null ? "Paused" : s <= 600 ? "Less than 10 minutes left" : "";
+  if ($("clock-msg").textContent !== msg) $("clock-msg").textContent = msg;
+  $("clock-set").classList.toggle("hidden", !!t); $("clock-run").classList.toggle("hidden", !t); $("pause").classList.toggle("hidden", over); $("pause").textContent = t?.left != null ? "Continue" : "Pause";
+}
+setInterval(tick, 500);
+
+/* ---------- moving between the parts ---------- */
+const DRAW = { today: drawToday, week: drawWeek, subtopics: drawSubtopics, mistakes: drawMistakes, marks: drawMarks, tools: drawTools };
+const current = () => (location.hash.slice(1) in DRAW ? location.hash.slice(1) : "today");
+function draw() {
+  $("nav").classList.toggle("hidden", !settings);
+  if (!settings) {
+    view.innerHTML = `<section class="card card-pad" style="max-width:640px;margin-top:20px"><div class="card-head"><h2>Set up your week</h2></div>${settingsForm(true)}</section>`;
+    return wireSettings(true);
+  }
+  $("nav").innerHTML = Object.entries(VIEWS).map(([k, l]) => `<button class="pill ${k === current() ? "pill-soft" : "pill-ghost"}" data-go="${k}" ${k === current() ? 'aria-current="page"' : ""}>${l}</button>`).join("");
+  DRAW[current()]();
+}
+function go(k) { if (current() === k) draw(); else location.hash = k; }
+window.addEventListener("hashchange", () => { draw(); $("nav").querySelector("[aria-current]")?.scrollIntoView({ inline: "center", block: "nearest" }); });
+$("page").addEventListener("click", async (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  const d = b.dataset;
+  if (d.go) go(d.go);
+  else if (d.week) { weekStart = d.week === "0" ? monday(today()) : addDays(weekStart, Number(d.week)); draw(); }
+  else if (d.edit) editSession(sessions.find((s) => s.id === d.edit));
+  else if (d.subject) { openSubject = d.subject; draw(); }
+  else if (d.filter) { mistakeFilter = d.filter; shown = 15; draw(); }
+  else if (d.delMark) { const m = marks.find((x) => x.id === d.delMark); if (!confirm(`Delete the mark for ${m.title}?`)) return; const { error } = await supabase.from("rev_marks").delete().eq("id", m.id); if (!dbError(error, "deleting the mark")) { marks = marks.filter((x) => x !== m); draw(); } }
+  else if (d.delTodo) { const { error } = await supabase.from("rev_todos").delete().eq("id", d.delTodo); if (!dbError(error, "deleting the to-do")) { todos = todos.filter((x) => x.id !== d.delTodo); draw(); } }
+  else if (d.delVideo) { const v = videos.find((x) => x.id === d.delVideo); if (!confirm(`Delete ${v.title}?`)) return; const { error } = await supabase.from("rev_videos").delete().eq("id", v.id); if (!dbError(error, "deleting the lessons")) { videos = videos.filter((x) => x !== v); draw(); } }
+  else if (d.watch) { const v = videos.find((x) => x.id === d.v); await setWatched(v, v.watched + Number(d.watch)); draw(); }
+  else if (d.timer) startTimer(Number(d.timer));
+  else {
+    const m = mistakes?.find((x) => x.id === b.closest("[data-mistake]")?.dataset.mistake); if (!m) return;
+    if ("moreM" in d) mistakeDialog(m);
+    else if ("again" in d) askQuestion(b.closest("[data-body]"), { ...m, id: m.question_id }, { onDone: (ok) => { m.status = ok ? "fixed" : "open"; } });
+    else if ("flip" in d) { const status = m.status === "open" ? "fixed" : "open", { error } = await supabase.from("rev_mistakes").update({ status }).eq("id", m.id); if (!dbError(error, "saving the mistake")) { m.status = status; draw(); } }
+  }
+});
+$("page").addEventListener("change", (e) => {
+  const d = e.target.dataset;
+  if (d.ses) tickSession(sessions.find((s) => s.id === d.ses), e.target.checked);
+  if (d.todo) setTodo(todos.find((t) => t.id === d.todo), e.target.checked).then(draw);
+});
+draw();
+</script><script src="js/motion.js"></script>
+</body>
+</html>

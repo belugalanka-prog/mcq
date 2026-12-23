@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en"> 
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Subtopic | A/L Master</title>
+<meta name="description" content="Notes, practice questions and your progress in one subtopic.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#5a4be1">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="A/L Master">
+<meta property="og:title" content="Subtopic | A/L Master">
+<meta property="og:description" content="Notes, practice questions and your progress in one subtopic.">
+<meta property="og:image" content="https://almcq.vercel.app/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A/L Master — A/L Physics and Chemistry MCQ practice papers">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Subtopic | A/L Master">
+<meta name="twitter:description" content="Notes, practice questions and your progress in one subtopic.">
+<meta name="twitter:image" content="https://almcq.vercel.app/og-image.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://quhtajfhcsuqfrwsxmbg.supabase.co" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'"><noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600&display=swap" rel="stylesheet"></noscript>
+<link rel="stylesheet" href="css/styles.css">
+<link rel="stylesheet" href="css/revision.css?v=1">
+<script src="config.js"></script>
+<script src="js/consent.js" defer></script>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'light'}catch(e){}</script>
+<script src="js/no-context-menu.js"></script>
+</head>
+<body>
+<div class="wrap no-motion" id="page">
+  <div id="topbar"></div>
+  <p class="muted" id="where" style="font-size:14px"></p>
+  <h1 id="name" style="font-size:30px;margin-top:4px">Loading…</h1>
+  <p class="muted" id="name-si" lang="si" style="margin-top:6px;font-size:15px"></p>
+  <div id="view" style="margin-top:22px"></div>
+</div>
+
+<script type="module">
+import { requireUser } from "./js/auth.js";
+import { supabase } from "./js/supabase.js";
+import { mountRail, mountTopbar, mountFooter } from "./js/shell.js";
+import { esc, qs } from "./js/format.js";
+import { dbError, toast } from "./js/db.js";
+import { subjectName, today, niceDay, when, isOpenFor, saveProgress, revisedNow, confidenceButtons, askQuestion } from "./js/revision.js?v=1";
+
+mountRail(); mountFooter();
+mountTopbar({ tabs: [{ href: "revision.html#subtopics", label: "All subtopics" }, { href: "revision.html#week", label: "My week" }, { href: "dashboard.html", label: "Dashboard" }], search: false });
+const session = await requireUser();
+if (!session) throw new Error("redirecting");
+const me = session.user.id, id = qs("id", ""), $ = (x) => document.getElementById(x);
+const stop = (title, text) => { $("name").textContent = title; $("view").innerHTML = `<p class="muted" style="font-size:14px;line-height:1.6">${text} <a class="link" href="revision.html">Go to My revision</a></p>`; throw new Error(title); };
+if (!/^[0-9a-f-]{36}$/i.test(id)) stop("Subtopic not found", "This link is not complete.");
+if (!(await isOpenFor(session))) stop("Opening soon", "Your teachers are checking the subtopics.");
+
+const own = (t) => supabase.from(t).select("*").eq("user_id", me).eq("subtopic_id", id).maybeSingle();
+const [sub, prog, note, mats, acc, quest] = await Promise.all([
+  supabase.from("rev_subtopics").select("*").eq("id", id).maybeSingle(), own("rev_progress"), own("rev_notes"),
+  supabase.from("rev_materials").select("*").eq("subtopic_id", id).order("created_at"), supabase.rpc("rev_accuracy"), supabase.rpc("rev_practice", { p_subtopic: id }),
+]);
+const bad = [sub, prog, note, mats, acc, quest].find((r) => r.error);
+if (bad) { dbError(bad.error, "loading the subtopic", { silent: true }); stop("This couldn't be loaded", "Check your connection and refresh the page."); }
+if (!sub.data) stop("Subtopic not found", "It may have been removed.");
+const s = sub.data, { data: unit } = await supabase.from("rev_units").select("*").eq("id", s.unit_id).single();
+let p = prog.data, stats = acc.data.find((a) => a.subtopic_id === id) ?? { answered: 0, correct: 0 };
+stats = { answered: Number(stats.answered), correct: Number(stats.correct) };
+document.title = `${s.name_en} | A/L Master`;
+$("where").textContent = unit ? `${subjectName(unit.subject)}, ${unit.name_en}` : "";
+$("name").textContent = s.name_en; $("name-si").textContent = s.name_si ?? "";
+
+const youtube = (u) => u.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|live\/|shorts\/|embed\/))([\w-]{11})/)?.[1];
+const OPEN = { video: "Open video", pdf: "Open PDF", link: "Open link" };
+$("view").innerHTML = `<div class="rv-two"><div class="rv-stack">
+  ${s.owner ? "" : `<section class="card card-pad"><div class="card-head"><h2>Notes and videos</h2></div>${mats.data.map((m) => `<div class="rv-line" style="flex-wrap:wrap"><p class="rv-t rv-grow">${esc(m.title)}</p>
+    ${youtube(m.url) ? `<button class="pill pill-soft" data-play="${youtube(m.url)}" data-title="${esc(m.title)}">Play</button>` : `<a class="pill pill-soft" href="${esc(m.url)}" target="_blank" rel="noopener">${OPEN[m.kind]}</a>`}</div>`).join("") || `<p class="rv-s">Your teachers haven't added any yet.</p>`}</section>
+  <section class="card card-pad"><div class="card-head"><h2>Practice questions</h2><span class="rv-s num" id="stats"></span></div><div id="practice"></div></section>`}
+  <section class="card card-pad"><div class="card-head"><h2>My notes</h2><span class="rv-s" id="note-msg" role="status"></span></div><textarea class="field" id="note" rows="8" maxlength="8000" aria-label="My notes" placeholder="Formulas, short notes, things to remember" style="line-height:1.6;resize:vertical">${esc(note.data?.body ?? "")}</textarea><p class="rv-s" style="margin-top:8px">Only you can see these.</p></section>
+  </div><section class="card card-pad" id="steps"></section></div>`;
+
+function drawSteps() {
+  $("steps").innerHTML = `<div class="card-head"><h2>Your steps</h2></div>
+    <label class="rv-check"><input class="rv-tick" type="checkbox" data-step="theory" ${p?.theory ? "checked" : ""}> Theory finished</label>
+    <label class="rv-check"><input class="rv-tick" type="checkbox" data-step="questions" ${p?.questions ? "checked" : ""}> Questions practised</label>
+    <p class="rv-t" style="margin:16px 0 4px">I revised this today</p><p class="rv-s" style="margin-bottom:10px">How well do you know it now?</p>
+    ${confidenceButtons(p?.last_revised === today() ? p.confidence : null)}
+    <p class="rv-s" style="margin-top:14px">${p?.revised ? `Revised ${p.revised} time${p.revised === 1 ? "" : "s"}. ${p.next_date <= today() ? `<span class="rv-late">It is due for revision now.</span>` : `Next revision ${when(p.next_date) === "tomorrow" ? "tomorrow" : `on ${niceDay(p.next_date)}`}.`}` : "The less sure you are, the sooner it comes back."}</p>
+    ${s.owner ? `<button class="pill pill-ghost" id="remove" style="margin-top:14px;color:var(--bad-text)">Delete this subtopic</button>` : ""}`;
+}
+drawSteps();
+$("steps").addEventListener("change", async (e) => {
+  const step = e.target.dataset.step; if (!step) return;
+  p = (await saveProgress(me, p, id, { [step]: e.target.checked })) ?? p; drawSteps();
+  $("steps").querySelector(`[data-step=${step}]`).focus();
+});
+$("steps").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-conf]");
+  if (b) {
+    // Pressing another number on the same day corrects it instead of counting twice.
+    const again = p?.last_revised === today(), c = Number(b.dataset.conf), row = await saveProgress(me, p, id, { ...revisedNow(p, c), ...(again ? { revised: p.revised } : {}) });
+    if (row) { p = row; drawSteps(); $("steps").querySelector(`[data-conf="${c}"]`).focus(); toast("Saved.", "success"); }
+  }
+  if (e.target.closest("#remove") && confirm(`Delete “${s.name_en}” and your notes and progress in it? You can't undo this.`)) {
+    const { error } = await supabase.from("rev_subtopics").delete().eq("id", id);
+    if (!dbError(error, "deleting the subtopic")) location.replace("revision.html#subtopics");
+  }
+});
+
+$("view").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-play]"); if (!b) return;
+  const f = document.createElement("iframe"); f.className = "rv-video"; f.title = b.dataset.title; f.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture"; f.allowFullscreen = true; f.referrerPolicy = "strict-origin-when-cross-origin";
+  f.src = `https://www.youtube-nocookie.com/embed/${b.dataset.play}?autoplay=1&rel=0`; b.replaceWith(f);
+});
+
+/* ---------- practice ---------- */
+const questions = quest.data; let at = 0, right = 0;
+const showStats = () => { if ($("stats")) $("stats").textContent = stats.answered ? `${stats.correct} of ${stats.answered} correct so far` : ""; };
+function practiceHome() {
+  $("practice").innerHTML = questions.length ? `<p class="rv-s" style="margin-bottom:12px">${questions.length} question${questions.length === 1 ? "" : "s"} on this subtopic. Wrong answers go into your mistake book.</p><button class="pill pill-brand" id="start">Start practice</button>` : `<p class="rv-s">No questions here yet.</p>`;
+  $("start")?.addEventListener("click", () => { at = right = 0; question(); });
+}
+function question() {
+  const box = $("practice"), q = questions[at];
+  box.innerHTML = `<p class="rv-s num" style="margin-bottom:10px">Question ${at + 1} of ${questions.length}</p><div data-q></div>`;
+  askQuestion(box.querySelector("[data-q]"), q, { next: at + 1 < questions.length ? "Next question" : "Finish", onDone: (ok) => {
+    stats.answered++; if (ok) { stats.correct++; right++; } showStats();
+    box.querySelector("[data-next]").addEventListener("click", () => {
+      if (++at < questions.length) { question(); box.scrollIntoView({ block: "start" }); return; }
+      box.innerHTML = `<p class="rv-t">You got ${right} of ${questions.length} correct.</p><p class="rv-s" style="margin:6px 0 12px">Now choose how well you know this subtopic under Your steps.</p><button class="pill pill-soft" id="again">Practise again</button>`;
+      $("again").addEventListener("click", () => { at = right = 0; questions.sort(() => Math.random() - 0.5); question(); });
+      if (!p?.questions) saveProgress(me, p, id, { questions: true }).then((r) => { if (r) { p = r; drawSteps(); } });
+    });
+  } });
+}
+if ($("practice")) { practiceHome(); showStats(); }
+
+/* ---------- my notes, saved as you type ---------- */
+let wait = null, savedText = note.data?.body ?? "";
+async function saveNote() {
+  clearTimeout(wait); wait = null;
+  const body = $("note").value; if (body === savedText) return;
+  $("note-msg").textContent = "Saving…";
+  const { error } = body.trim() ? await supabase.from("rev_notes").upsert({ user_id: me, subtopic_id: id, body, updated_at: new Date().toISOString() }, { onConflict: "user_id,subtopic_id" })
+    : await supabase.from("rev_notes").delete().eq("user_id", me).eq("subtopic_id", id);
+  if (dbError(error, "saving your notes")) { $("note-msg").textContent = "Not saved"; return; }
+  savedText = body; $("note-msg").textContent = "Saved";
+}
+$("note").addEventListener("input", () => { $("note-msg").textContent = ""; clearTimeout(wait); wait = setTimeout(saveNote, 900); });
+$("note").addEventListener("blur", saveNote);
+window.addEventListener("beforeunload", (e) => { if ($("note").value !== savedText) { saveNote(); e.preventDefault(); } });
+</script><script src="js/motion.js"></script>
+</body>
+</html>

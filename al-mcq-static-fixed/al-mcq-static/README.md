@@ -156,6 +156,33 @@ get terminated, and termination is usually permanent.
 
 ---
 
+## Paper from a PDF
+
+`/pages/admin/pdf-paper.html` (Papers → Make a paper from a PDF) cuts a paper into one picture per question
+and saves it as an unpublished paper. It needs no new SQL.
+
+- `js/pdf-questions.js` finds the question numbers and answers and decides where to cut. `js/pdf-paper.js`
+  reads and draws the PDF with pdf.js (from jsDelivr) in the admin's browser. The PDF is never uploaded.
+- `pages/admin/questions.html` also reads a typed answer list from a marking PDF into an existing paper.
+- Worked answers in a marking are cut where the green highlighted answer ends each one (`readGreen`, `makeAnswerBoxes`) and
+  saved in `questions.review_image_url`. `pdf-paper.html?paper=<id>` does this for an existing paper.
+- PDFs with real text are automatic. Scans have no text, so their cuts are a guess to check by hand.
+- For chemistry, the instructions before questions 31 and 41 are saved in `questions.instruction_image_url`.
+
+## My revision
+
+Students plan a week, work through subtopics, fix mistakes and track past paper marks (`revision.html`, `subtopic.html`).
+Staff run it from `/pages/admin/revision.html`.
+
+Set up once: Supabase → SQL Editor → run `supabase/migration-revision.sql` (safe to run again; your edits are kept).
+It adds the units and subtopics, and the `revision` storage bucket for PDF notes. Students see "opening soon" until staff
+press **Show to students**.
+
+- `js/revision-plan.js` decides the week (what is due, then weak, then new). `js/revision.js` has the shared parts.
+- `questions.subtopic_id` puts a question in a subtopic's practice. Set it in `pages/admin/questions.html`.
+- Answers are checked in the database (`rev_check`), and `rev_practice` never sends them to the browser.
+- `rev_notes` can be read only by the student who wrote them. Staff can read progress and marks.
+
 ## Live classes
 
 Students watch a YouTube lesson together at `live.html`. Staff run it from `/pages/admin/live.html`.
