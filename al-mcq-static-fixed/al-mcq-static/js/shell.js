@@ -17,6 +17,7 @@ const ICONS = {
   menu: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
   close: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   layers: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg>',
+  plan: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18M9 15.5l2 2 4-4"/></svg>',
   zap: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
   file: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>',
   logout: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></svg>',
@@ -42,6 +43,7 @@ export function goBack(fallback) {
 const NAV = [
   ["dashboard.html", "Dashboard", "grid"],
   ["subject.html", "Papers", "book"],
+  ["revision.html", "My revision", "plan"],
   ["live.html", "Live classes", "video"],
   ["results-index.html", "My results", "clock"],
   ["leaderboard.html", "Leaderboard", "trophy"],
@@ -70,6 +72,7 @@ export function mountRail() {
 const MENU_MAIN = [
   ["dashboard.html", "Dashboard", "grid"],
   ["subject.html", "Papers", "book"],
+  ["revision.html", "My revision", "plan"],
   ["live.html", "Live classes", "video"],
   ["topics.html", "Practice by lesson", "layers"],
   ["results-index.html", "My results", "clock"],
@@ -280,6 +283,7 @@ export function mountFooter(el = document.querySelector(".wrap")) {
       <div><p class="sf-h">Explore</p>
         <a href="subject.html">All papers</a>
         <a href="topics.html">Lessons</a>
+        <a href="revision.html">My revision</a>
         <a href="live.html">Live classes</a>
         <a href="leaderboard.html">Leaderboard</a>
         <a href="duel-history.html">Duels</a>

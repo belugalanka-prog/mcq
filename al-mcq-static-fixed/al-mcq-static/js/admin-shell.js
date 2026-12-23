@@ -7,6 +7,7 @@ const NAV = [
   ["papers.html", "Papers"],
   ["special.html", "Special MCQ"],
   ["live.html", "Live classes"],
+  ["revision.html", "Revision"],
   ["users.html", "Students"],
   ["reports.html", "Reports"],
   ["duel-reports.html", "Duel reports"],
