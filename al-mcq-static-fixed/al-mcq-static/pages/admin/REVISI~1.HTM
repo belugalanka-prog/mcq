@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Admin: Revision | A/L Master</title>
+<meta name="description" content="A/L Master admin — units, subtopics and student progress in My revision. Staff only.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#5a4be1">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://quhtajfhcsuqfrwsxmbg.supabase.co" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'"><noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600&display=swap" rel="stylesheet"></noscript>
+<link rel="stylesheet" href="../../css/styles.css">
+<link rel="stylesheet" href="../../css/revision.css?v=1">
+<script src="../../config.js"></script>
+<script src="../../js/consent.js" defer></script>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'light'}catch(e){}</script>
+</head>
+<body>
+<div style="max-width:1000px;margin:0 auto;padding:24px 20px" class="no-motion" id="page">
+  <div class="row" id="admin-header" style="margin-bottom:24px"></div>
+  <h1 id="admin-title" style="font-size:30px;margin-bottom:20px"></h1>
+  <div id="status"></div>
+  <div class="row" id="tabs" role="group" aria-label="Parts" style="margin:20px 0"></div>
+  <div id="view"><p class="muted" style="font-size:14px">Loading…</p></div>
+</div>
+<dialog class="rv-dialog" id="dialog" aria-labelledby="dialog-title"></dialog>
+
+<script type="module">
+import { requireStaff } from "../../js/auth.js";
+import { supabase } from "../../js/supabase.js";
+import { mountAdminShell } from "../../js/admin-shell.js";
+import { esc } from "../../js/format.js";
+import { dbError, toast } from "../../js/db.js";
+import { SUBJECTS, CONFIDENCE, subjectName, niceDay } from "../../js/revision.js?v=1";
+import { isFinished } from "../../js/revision-plan.js?v=1";
+
+const session = await requireStaff();
+if (!session) throw new Error("redirecting");
+mountAdminShell("Revision");
+const $ = (id) => document.getElementById(id), view = $("view"), dialog = $("dialog");
+let units = [], subs = [], mats = [], counts = new Map(), open = false, subject = "physics", tab = "subtopics", students = null; const openUnits = new Set();
+
+function openDialog(html) { dialog.innerHTML = html; if (!dialog.open) dialog.showModal(); dialog.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => dialog.close())); }
+dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
+
+async function load() {
+  const r = await Promise.all([supabase.from("rev_units").select("*").order("position"), supabase.from("rev_subtopics").select("*").order("position"), supabase.from("rev_materials").select("*").order("created_at"),
+    supabase.rpc("rev_question_counts"), supabase.from("app_settings").select("value").eq("key", "revision_open").maybeSingle()]);
+  const bad = r.find((x) => x.error);
+  if (bad) {
+    dbError(bad.error, "loading the subtopics", { silent: true });
+    view.innerHTML = `<div class="card card-pad"><p style="font-size:14px;line-height:1.6">${["42P01", "PGRST205", "PGRST202", "42883"].includes(bad.error.code) ? "The database part is not set up yet. In Supabase, open SQL Editor, paste everything from <b>supabase/migration-revision.sql</b> and press Run. Then refresh this page." : "The subtopics couldn't be loaded. Check your connection and refresh the page."}</p></div>`;
+    return false;
+  }
+  [units, , mats] = r.map((x) => x.data);
+  subs = r[1].data.filter((s) => !s.owner);          // not the ones this person added for themself as a student
+  counts = new Map(r[3].data.map((c) => [c.subtopic_id, Number(c.questions)])); open = r[4].data?.value === true;
+  return true;
+}
+
+function drawStatus() {
+  $("status").innerHTML = `<div class="card card-pad row" style="gap:12px 20px"><div style="flex:1 1 300px"><p class="rv-t" style="font-size:15px">${open ? "Students can see My revision" : "Students can't see My revision yet"}</p>
+    <p class="rv-s" style="margin-top:4px">${open ? "Changes you make here show the next time they open it." : "Check the names below first. The Sinhala names are a draft. Then show it to students."}</p></div>
+    <button class="pill ${open ? "pill-ghost" : "pill-brand"}" id="open">${open ? "Hide from students" : "Show to students"}</button></div>`;
+  $("open").addEventListener("click", async (e) => {
+    if (open && !confirm("Hide My revision from all students? Their plans and progress are kept.")) return;
+    e.target.disabled = true;
+    const { data, error } = await supabase.from("app_settings").update({ value: !open }).eq("key", "revision_open").select();
+    if (dbError(error, "saving") || !data.length) { e.target.disabled = false; return; }
+    open = !open; drawStatus(); toast(open ? "Students can see it now." : "Hidden from students.", "success");
+  });
+}
+
+const inUnit = (u) => subs.filter((s) => s.unit_id === u).sort((a, b) => a.position - b.position);
+function drawSubtopics() {
+  view.innerHTML = `<div class="row" role="group" aria-label="Subject" style="margin-bottom:16px">${Object.entries(SUBJECTS).map(([k, l]) => `<button class="pill ${k === subject ? "pill-soft" : "pill-ghost"}" data-subject="${k}" aria-pressed="${k === subject}">${l}</button>`).join("")}</div>
+  <div class="card">${units.filter((u) => u.subject === subject).map((u) => { const list = inUnit(u.id); return `<details class="rv-unit" data-unit="${u.id}" ${openUnits.has(u.id) ? "open" : ""}><summary><div style="flex:1;min-width:0"><p class="rv-t" style="font-size:15px">${u.position}. ${esc(u.name_en)}</p><p class="rv-s" lang="si">${esc(u.name_si ?? "")}</p></div><span class="rv-s num">${list.length} subtopics</span></summary>
+    <div class="rv-body">${list.map((s, i) => { const m = mats.filter((x) => x.subtopic_id === s.id).length, q = counts.get(s.id) ?? 0; return `<div class="rv-row" data-id="${s.id}" style="flex-wrap:wrap"><div style="flex:1 1 240px;min-width:0"><p class="rv-t">${esc(s.name_en)}${s.is_active ? "" : ` <span class="rv-chip">Hidden</span>`}</p><p class="rv-s" lang="si">${esc(s.name_si ?? "")}</p>
+        <p class="rv-s num">${[q ? `${q} question${q === 1 ? "" : "s"}` : "", m ? `${m} note${m === 1 ? "" : "s"} or video${m === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ")}</p></div>
+        <div class="row"><button class="pill pill-soft" data-do="materials">Notes and videos</button><button class="pill pill-ghost" data-do="edit">Edit</button><button class="back-btn" data-do="up" aria-label="Move ${esc(s.name_en)} up" ${i ? "" : "disabled"}>↑</button><button class="back-btn" data-do="down" aria-label="Move ${esc(s.name_en)} down" ${i < list.length - 1 ? "" : "disabled"}>↓</button></div></div>`; }).join("")}
+      <div class="row" style="padding-top:14px;border-top:1px solid var(--hairline)"><button class="pill pill-soft" data-do="add">Add a subtopic</button><button class="pill pill-ghost" data-do="unit">Change the unit name</button></div></div></details>`; }).join("")}</div>`;
+  view.querySelectorAll("details").forEach((d) => d.addEventListener("toggle", () => openUnits[d.open ? "add" : "delete"](d.dataset.unit)));
+}
+
+function nameDialog(title, row, { save, extra = "" }) {
+  openDialog(`<h2 id="dialog-title">${title}</h2><form class="rv-form" style="margin-top:16px"><label><span class="field-label">English name</span><input class="field" name="en" maxlength="120" required value="${esc(row?.name_en ?? "")}"></label>
+    <label><span class="field-label">Sinhala name</span><input class="field" name="si" lang="si" maxlength="160" value="${esc(row?.name_si ?? "")}"></label><div class="row"><button class="pill pill-brand">Save</button><button type="button" class="pill pill-ghost" data-close>Cancel</button>${extra}</div></form>`);
+  dialog.querySelector("form").addEventListener("submit", async (e) => {
+    e.preventDefault(); const f = e.target.elements, values = { name_en: f.en.value.trim(), name_si: f.si.value.trim() || null };
+    if (!values.name_en) { f.en.focus(); return; }
+    if (await save(values)) { dialog.close(); draw(); }
+  });
+}
+function editSubtopic(s) {
+  nameDialog("Edit subtopic", s, {
+    extra: `<button type="button" class="pill pill-ghost" data-hide style="margin-left:auto">${s.is_active ? "Hide" : "Show"}</button>${s.code ? "" : `<button type="button" class="pill pill-ghost" data-delete style="color:var(--bad-text)">Delete</button>`}`,
+    save: async (v) => { const { error } = await supabase.from("rev_subtopics").update(v).eq("id", s.id); if (dbError(error, "saving the subtopic")) return false; Object.assign(s, v); return true; },
+  });
+  dialog.querySelector("[data-hide]").addEventListener("click", async () => { const { error } = await supabase.from("rev_subtopics").update({ is_active: !s.is_active }).eq("id", s.id); if (!dbError(error, "saving the subtopic")) { s.is_active = !s.is_active; dialog.close(); draw(); } });
+  dialog.querySelector("[data-delete]")?.addEventListener("click", async () => {
+    if (!confirm(`Delete “${s.name_en}”? Every student's progress and notes in it are deleted too, and this can't be undone. To keep them, use Hide.`)) return;
+    const { error } = await supabase.from("rev_subtopics").delete().eq("id", s.id);
+    if (!dbError(error, "deleting the subtopic")) { subs = subs.filter((x) => x !== s); dialog.close(); draw(); }
+  });
+}
+async function move(s, by) {
+  const list = inUnit(s.unit_id), i = list.indexOf(s); if (!list[i + by]) return;
+  [list[i], list[i + by]] = [list[i + by], list[i]];
+  const changed = list.map((x, n) => [x, (n + 1) * 10]).filter(([x, n]) => Number(x.position) !== n);
+  const r = await Promise.all(changed.map(([x, n]) => supabase.from("rev_subtopics").update({ position: n }).eq("id", x.id)));
+  const bad = r.find((x) => x.error); if (bad) { dbError(bad.error, "moving the subtopic"); return; }
+  changed.forEach(([x, n]) => { x.position = n; }); draw();
+  view.querySelector(`[data-id="${s.id}"] [data-do="${by < 0 ? "up" : "down"}"]`)?.focus();
+}
+
+function materialsDialog(s) {
+  const list = mats.filter((m) => m.subtopic_id === s.id);
+  openDialog(`<h2 id="dialog-title">Notes and videos</h2><p class="muted" style="margin:6px 0 12px;font-size:14px">${esc(s.name_en)}</p>
+    ${list.map((m) => `<div class="rv-line"><div class="rv-grow"><p class="rv-t">${esc(m.title)}</p><a class="link rv-s" href="${esc(m.url)}" target="_blank" rel="noopener">Open</a></div><button class="pill pill-ghost" data-del="${m.id}" style="color:var(--bad-text)">Delete</button></div>`).join("") || `<p class="rv-s">Nothing added yet.</p>`}
+    <form class="rv-form" style="margin-top:14px;padding-top:16px;border-top:1px solid var(--hairline)"><label><span class="field-label">Title</span><input class="field" name="title" maxlength="120" required></label>
+      <label><span class="field-label">YouTube link or other link</span><input class="field" name="url" type="url" maxlength="600" placeholder="https://"></label>
+      <label><span class="field-label">Or a PDF from this computer (up to 20 MB)</span><input class="field" name="pdf" type="file" accept="application/pdf,.pdf"></label>
+      <p class="form-msg err" id="mat-msg" role="alert"></p><div class="row"><button class="pill pill-brand">Add</button><button type="button" class="pill pill-ghost" data-close>Close</button></div></form>`);
+  const form = dialog.querySelector("form"), f = form.elements, msg = $("mat-msg");
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault(); msg.textContent = "";
+    const title = f.title.value.trim(), file = f.pdf.files[0]; let url = f.url.value.trim(), kind;
+    if (!title) { f.title.focus(); return; }
+    if (!file && !/^https?:\/\//.test(url)) { msg.textContent = "Add a link that starts with https:// or choose a PDF."; return; }
+    if (file && (!/\.pdf$/i.test(file.name) || file.size > 20 * 1024 * 1024)) { msg.textContent = "Choose a PDF that is smaller than 20 MB."; return; }
+    const btn = form.querySelector(".pill-brand"); btn.disabled = true; btn.textContent = "Adding…";
+    try {
+      if (file) {
+        const path = `${s.id}/${crypto.randomUUID()}.pdf`, up = await supabase.storage.from("revision").upload(path, file, { contentType: "application/pdf" });
+        if (up.error) throw up.error;
+        url = supabase.storage.from("revision").getPublicUrl(path).data.publicUrl; kind = "pdf";
+      } else kind = /youtu\.?be/.test(url) ? "video" : /\.pdf($|\?)/i.test(url) ? "pdf" : "link";
+      const { data, error } = await supabase.from("rev_materials").insert({ subtopic_id: s.id, kind, title, url }).select().single();
+      if (error) throw error;
+      mats.push(data); draw(); materialsDialog(s); toast("Added.", "success");
+    } catch (err) { console.error("[adding a note]", err); msg.textContent = `It wasn't added: ${err.message ?? "unknown problem"}. Try again.`; btn.disabled = false; btn.textContent = "Add"; }
+  });
+  dialog.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
+    const m = mats.find((x) => x.id === b.dataset.del); if (!confirm(`Delete “${m.title}”?`)) return;
+    const { error } = await supabase.from("rev_materials").delete().eq("id", m.id); if (dbError(error, "deleting it")) return;
+    const path = m.url.split("/object/public/revision/")[1];
+    if (path) { const { error: e2 } = await supabase.storage.from("revision").remove([decodeURIComponent(path)]); dbError(e2, "deleting the file", { silent: true }); }
+    mats = mats.filter((x) => x !== m); draw(); materialsDialog(s);
+  }));
+}
+
+/* ---------- students ---------- */
+async function drawStudents() {
+  if (!students) {
+    view.innerHTML = `<p class="muted" style="font-size:14px">Loading students…</p>`;
+    const { data, error } = await supabase.rpc("rev_admin_progress");
+    if (dbError(error, "loading students")) { view.innerHTML = `<p class="muted" style="font-size:14px">The students couldn't be loaded. Refresh the page to try again.</p>`; return; }
+    students = data; if (tab !== "students") return;
+  }
+  const hours = (m) => (Math.round(Number(m) / 6) / 10).toString();
+  view.innerHTML = students.length ? `<div class="card card-pad"><div class="table-scroll"><table class="rv-table"><thead><tr><th>Student</th><th>Finished</th><th>Started</th><th>Confidence</th><th>Mistakes to fix</th><th>Hours, 7 days</th><th>Last used</th></tr></thead><tbody>
+    ${students.map((s) => `<tr><td><button class="link" data-student="${s.user_id}" style="min-height:32px;text-align:left">${esc(s.name)}</button></td><td class="num">${s.finished}</td><td class="num">${s.started}</td><td class="num">${s.confidence ? `${Number(s.confidence)} of 5` : "–"}</td><td class="num">${s.open_mistakes}</td><td class="num">${hours(s.minutes_7d)}</td><td class="num" style="white-space:nowrap">${s.last_active ? niceDay(s.last_active.slice(0, 10), { day: "numeric", month: "short" }) : "–"}</td></tr>`).join("")}</tbody></table></div>
+    <p class="rv-s" style="margin-top:12px">Hours are the sessions they ticked as done. Press a name to see more. Students' notes are private.</p></div>` : `<div class="card state-empty">No student has set up My revision yet.</div>`;
+}
+async function studentDialog(id) {
+  const who = students.find((s) => s.user_id === id);
+  const [p, m] = await Promise.all([supabase.from("rev_progress").select("*").eq("user_id", id), supabase.from("rev_marks").select("*").eq("user_id", id).order("done_on", { ascending: false })]);
+  if (dbError(p.error ?? m.error, "loading this student")) return;
+  const by = new Map(p.data.map((x) => [x.subtopic_id, x])), low = p.data.filter((x) => x.confidence && x.confidence <= 2).map((x) => [subs.find((s) => s.id === x.subtopic_id), x.confidence]).filter(([s]) => s).sort((a, b) => a[1] - b[1]);
+  openDialog(`<h2 id="dialog-title">${esc(who.name)}</h2>${Object.entries(SUBJECTS).map(([k, l]) => { const all = subs.filter((s) => s.is_active && units.find((u) => u.id === s.unit_id)?.subject === k), n = all.filter((s) => isFinished(by.get(s.id))).length; return `<div style="margin-top:14px"><div class="between rv-t" style="margin-bottom:7px"><span>${l}</span><span class="rv-s num">${n} of ${all.length} finished</span></div><div class="bar"><span style="width:${all.length ? n / all.length * 100 : 0}%"></span></div></div>`; }).join("")}
+    <h3 style="font-size:15px;margin:20px 0 4px">Not confident in</h3>${low.slice(0, 10).map(([s, c]) => `<div class="rv-line" style="padding:8px 0"><p class="rv-t rv-grow">${esc(s.name_en)}</p><span class="rv-s">${CONFIDENCE[c]}</span></div>`).join("") || `<p class="rv-s">Nothing marked as weak.</p>`}
+    <h3 style="font-size:15px;margin:20px 0 4px">Past paper marks</h3>${m.data.slice(0, 10).map((x) => `<div class="rv-line" style="padding:8px 0"><div class="rv-grow"><p class="rv-t">${esc(x.title)}</p><p class="rv-s">${subjectName(x.subject)}, ${niceDay(x.done_on, { day: "numeric", month: "short", year: "numeric" })}</p></div><b class="num" style="font-size:15px">${Number(x.mark)}</b></div>`).join("") || `<p class="rv-s">No marks added yet.</p>`}
+    <div class="row" style="margin-top:18px"><button class="pill pill-soft" data-close>Close</button></div>`);
+}
+
+function draw() {
+  $("tabs").innerHTML = [["subtopics", "Units and subtopics"], ["students", "Students"]].map(([k, l]) => `<button class="pill ${k === tab ? "pill-soft" : "pill-ghost"}" data-tab="${k}" aria-pressed="${k === tab}">${l}</button>`).join("");
+  tab === "students" ? drawStudents() : drawSubtopics();
+}
+$("page").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
+  if (d.tab) { tab = d.tab; draw(); } else if (d.subject) { subject = d.subject; draw(); } else if (d.student) studentDialog(d.student);
+  else if (d.do) {
+    const s = subs.find((x) => x.id === b.closest("[data-id]")?.dataset.id), u = units.find((x) => x.id === b.closest("[data-unit]").dataset.unit);
+    if (d.do === "edit") editSubtopic(s); else if (d.do === "materials") materialsDialog(s); else if (d.do === "up") move(s, -1); else if (d.do === "down") move(s, 1);
+    else if (d.do === "unit") nameDialog("Change the unit name", u, { save: async (v) => { const { error } = await supabase.from("rev_units").update(v).eq("id", u.id); if (dbError(error, "saving the unit")) return false; Object.assign(u, v); return true; } });
+    else if (d.do === "add") nameDialog(`Add a subtopic to ${esc(u.name_en)}`, null, { save: async (v) => { const last = inUnit(u.id).at(-1); const { data, error } = await supabase.from("rev_subtopics").insert({ ...v, unit_id: u.id, position: Number(last?.position ?? 0) + 10 }).select().single(); if (dbError(error, "adding the subtopic")) return false; subs.push(data); return true; } });
+  }
+});
+if (await load()) { drawStatus(); draw(); }
+</script><script src="../../js/motion.js"></script>
+</body>
+</html>
